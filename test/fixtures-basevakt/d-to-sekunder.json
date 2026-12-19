@@ -1,0 +1,58 @@
+{
+  "kilde": "privat repo C, automatisk bytte, de to navnene i ulike sekunder, merget 44 s etter. Hentet 2026-12-19 med GET og anonymisert: SHA-er og grennavn er byttet mot faste plassholdere (samme ekte verdi gir samme plassholder), actor og andre felt er fjernet, og hendelsesnavn og tider står ordrett.",
+  "hodeNa": "190521ec0ffe05e95e2a785e02487f65bf226207",
+  "tidslinje": [
+    {
+      "event": "committed",
+      "sha": "97be081016a15dfe988214b78d6679affe45cea0"
+    },
+    {
+      "event": "committed",
+      "sha": "190521ec0ffe05e95e2a785e02487f65bf226207"
+    },
+    {
+      "event": "commented",
+      "created_at": "2026-10-28T11:42:20Z"
+    },
+    {
+      "event": "deployed",
+      "created_at": "2026-10-28T11:42:36Z"
+    },
+    {
+      "event": "automatic_base_change_succeeded",
+      "created_at": "2026-10-28T12:03:09Z"
+    },
+    {
+      "event": "base_ref_changed",
+      "created_at": "2026-10-28T12:03:10Z"
+    },
+    {
+      "event": "merged",
+      "created_at": "2026-10-28T12:03:53Z"
+    },
+    {
+      "event": "closed",
+      "created_at": "2026-10-28T12:03:53Z"
+    },
+    {
+      "event": "head_ref_deleted",
+      "created_at": "2026-10-28T12:03:55Z"
+    }
+  ],
+  "aktivitet": [
+    {
+      "before": "190521ec0ffe05e95e2a785e02487f65bf226207",
+      "after": "0000000000000000000000000000000000000000",
+      "ref": "refs/heads/gren1/del1",
+      "timestamp": "2026-10-28T12:03:55Z",
+      "activity_type": "branch_deletion"
+    },
+    {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "190521ec0ffe05e95e2a785e02487f65bf226207",
+      "ref": "refs/heads/gren1/del1",
+      "timestamp": "2026-10-28T11:41:57Z",
+      "activity_type": "branch_creation"
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "kilde": "privat repo A, automatisk basebytte (S1). Hentet 2026-12-19 med GET og anonymisert: SHA-er og grennavn er byttet mot faste plassholdere (samme ekte verdi gir samme plassholder), actor og andre felt er fjernet, og hendelsesnavn og tider står ordrett.",
+  "hodeNa": "225e9956c8880f7b2b2d5cc1c85dfab74d031e43",
+  "tidslinje": [
+    {
+      "event": "committed",
+      "sha": "225e9956c8880f7b2b2d5cc1c85dfab74d031e43"
+    },
+    {
+      "event": "automatic_base_change_succeeded",
+      "created_at": "2026-12-19T11:16:38Z"
+    }
+  ],
+  "aktivitet": [
+    {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "225e9956c8880f7b2b2d5cc1c85dfab74d031e43",
+      "ref": "refs/heads/gren1",
+      "timestamp": "2026-12-19T11:16:13Z",
+      "activity_type": "branch_creation"
+    }
+  ],
+  "hendelse": {
+    "action": "edited",
+    "changes": {
+      "base": {
+        "ref": {
+          "from": "gren2"
+        },
+        "sha": {
+          "from": "0b8e3682227a49b433cea4b80e24945ff6bf3c9c"
+        }
+      }
+    },
+    "pull_request": {
+      "number": 1,
+      "head": {
+        "sha": "225e9956c8880f7b2b2d5cc1c85dfab74d031e43",
+        "ref": "gren1"
+      }
+    }
+  }
+}

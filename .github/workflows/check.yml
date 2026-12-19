@@ -31,8 +31,11 @@ jobs:
     # Jobben leser bare (to checkouts, setup-node og to node-skript). En kaller som
     # ikke skriver `permissions:` selv, får ellers repoets standard for GITHUB_TOKEN.
     # Her kan den bare snevres inn, aldri utvides, så kallerens blokk gjelder fortsatt.
+    # `pull-requests: read` er for basevakten: `issues/{n}/timeline` gir 403 uten den (målt 19.12.2026). Kalleren må gi den
+    # samme lesetilgangen i sin `permissions:`.
     permissions:
       contents: read
+      pull-requests: read
     # Målt 2026-10-18: 20–25 s i CRM. En kaller kan ikke sette `timeout-minutes` på en
     # jobb som bruker en gjenbrukbar arbeidsflyt, så grensen må stå her. Uten den
     # kan et hengende nettkall (Advisor-steget) bruke opp til 360 minutter.
@@ -59,6 +62,15 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
+
+      # Basevakten (basevakt.mjs, regel V' 19.12.2026): rød når basen er byttet etter siste push, så de påkrevde sjekkene
+      # kjørte mot den gamle basen. Den står før kodeskanningen og har ingen `if`, fordi en hoppet jobb eller et hoppet steg
+      # er bestått. Et basebytte gir bare en kjøring når kalleren har `edited` i `pull_request: types`. Ved push skriver den
+      # én linje og går ut med 0. Tokenet gis bare til dette steget, og steget leser bare.
+      - name: Basevakt (påkrevde sjekker mot dagens base)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .guardrails/basevakt.mjs
 
       - name: Run guardrails (code)
         run: node .guardrails/guardrails.mjs .

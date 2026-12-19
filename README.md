@@ -31,6 +31,25 @@ That's it. Three things in it are deliberate:
 
 The SHA above is the one `v1` pointed to when this was written. Pin the commit you have reviewed. The reusable workflow checks out your repo, fetches the pinned guardrails script, and runs it. (`examples/caller-workflow.yml` is the same file ready to copy.)
 
+## Base guard — required checks must have run against today's base
+
+`basevakt.mjs` is the first check in the job. It is red when the PR's base was changed after its last push, because then every required check that shows green ran against the **old** base. The real case (2026-10-25): a stacked PR's parent was merged and its branch deleted, GitHub moved the child to `main` (an *automatic* base change), and the child was merged 16 s later on checks that had run against the parent branch. A base change is the `pull_request` `edited` event, and a workflow without `edited` in `types` does not run on it, so nothing went red. Across the 12 repos, 16 of 1 516 PRs since 2026-08-01 had a base change, and 6 of them were merged with a merge call and no new push, on checks that had run against the old base.
+
+The rule: the last push is the `timestamp` of the oldest entry in `repos/{o}/{r}/activity` for the head branch whose `after` is the head SHA. A base change is every timeline event whose name contains `base`, except `automatic_base_change_failed`, `base_ref_force_pushed` and `base_ref_deleted`. An automatic change writes only `automatic_base_change_succeeded`, a manual one only `base_ref_changed`, and some PRs carry both, so the guard does not trust a list of known names. It is green only when the last push is strictly later than every base change. A run started by the base change itself (`edited` with `changes.base`) is red regardless of the timeline. Everything it cannot judge is red: a non-200 answer, a broken page, a time it cannot parse, no activity entry for the head SHA (a fork, or an expired log), and a head SHA that is no longer the PR's head. On `push` it prints one line and passes. The fix for a red guard is one push (or **Update branch**).
+
+A caller that pins a commit with the base guard needs two more lines than the snippet above:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+  pull-requests: read   # issues/{n}/timeline answers 403 without it
+```
+
+Known limits: there is a window of about 3–4 s between a base change and the new check being queued, in which a merge goes through (measured; only `strict` branch protection closes it). A PR that was merged indirectly (its head already inside a merged train PR) is marked merged in the same second as the base change, with no merge call to stop.
+
 ## Run it locally
 
 ```bash
