@@ -164,7 +164,7 @@ function standard({ pull = H, aktivitet = [{ after: H, activity_type: "push", ti
 
 const TILFELLER = [
   ["T4-gronn", { ruter: standard() }, 0],
-  ["T4-push", { navn: "push", ruter: () => { throw new Error("push skal ikke kalle API-et"); } }, 0],
+  ["T4-push", { navn: "push", ruter: () => svar(599, "push skal ikke kalle API-et") }, 0],
   ["T4-bytte-etter", { ruter: standard({ tidslinje: [{ event: "automatic_base_change_succeeded", created_at: T_ETTER }] }) }, 1, true],
   ["T4-E11", { hend: hendelse("edited", true), ruter: standard() }, 1, true],
   ["T4-404", { ruter: (url) => (new URL(url).pathname.endsWith("/timeline") ? svar(404, { message: "Not Found" }) : standard()(url)) }, 1],
