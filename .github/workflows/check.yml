@@ -66,7 +66,9 @@ jobs:
       # Basevakten (basevakt.mjs, regel V' 19.12.2026): rød når basen er byttet etter siste push, så de påkrevde sjekkene
       # kjørte mot den gamle basen. Den står før kodeskanningen og har ingen `if`, fordi en hoppet jobb eller et hoppet steg
       # er bestått. Et basebytte gir bare en kjøring når kalleren har `edited` i `pull_request: types`. Ved push skriver den
-      # én linje og går ut med 0. Tokenet gis bare til dette steget, og steget leser bare.
+      # én linje og går ut med 0. GITHUB_TOKEN settes i miljøet bare for dette steget, og steget leser bare. De to
+      # checkout-stegene over bruker også `github.token` (standarden i actions/checkout) til å hente koden, men skriver det
+      # ikke til .git/config (persist-credentials: false). Hele fila er låst tekst i test/basevakt.mjs (T6, Fable r5 E50).
       - name: Basevakt (påkrevde sjekker mot dagens base)
         env:
           GITHUB_TOKEN: ${{ github.token }}

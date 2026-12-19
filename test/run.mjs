@@ -4,6 +4,7 @@
  * every rule fires the expected number of times. Run: node test/run.mjs
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -250,6 +251,14 @@ assert(
   "grants: the undated migration was skipped SILENTLY — a skip must be visible",
 );
 assert(count(main.output, "missing-grant") === 0, "fixtures: missing-grant fired on the main fixture (all undated)");
+
+// Registreringen (Fable r5 E50, r6 E57): CI kjører bare `npm test`, så `scripts.test` må kjøre begge testene. Påstanden står
+// her også, fordi det er denne testen som fortsatt kjører når `&& node test/basevakt.mjs` fjernes.
+const pakke = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8"));
+assert(
+  pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs",
+  `T6-registrering: scripts.test i package.json er ${JSON.stringify(pakke.scripts?.test)}`,
+);
 
 if (failures.length) {
   console.error("✗ self-test FAILED:");
