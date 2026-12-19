@@ -12,7 +12,7 @@
     "check": "node guardrails.mjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.6"
   },
   "license": "UNLICENSED"
 }
