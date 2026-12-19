@@ -2,17 +2,18 @@
 /**
  * Selvtest for basevakt.mjs. Kjør: node test/basevakt.mjs
  *
- * T1 invarianttest: genererte tidslinjer (opptil to aktivitetsoppføringer og to hendelser) mot en egen fasit for regel V'.
- * T2 E11 og hode nå, på et mindre utvalg. T3 de fire målte tidslinjene (anonymisert, test/fixtures-basevakt) er røde, og
- * en kontroll laget her (en ny push etter byttet) er grønn. T4 hele vakten med ekte Response-objekter og en falsk fetch:
- * paginering, feil lukker, PR-nummeret og grenen i URL-en. T5 CLI-en som barneprosess. T6 check.yml: steget står før
- * kodeskanningen, uten `if`, og jobben har `pull-requests: read`.
+ * T1 invarianttest mot en egen fasit for regel V': genererte tidslinjer med opptil to aktivitetsoppføringer og to hendelser
+ * på et bredt alfabet, og tre oppføringer med tre og fire hendelser på et lite alfabet (E18). T2 E11 og hode nå, på et
+ * mindre utvalg. T3 de fire målte tidslinjene (anonymisert, test/fixtures-basevakt) er røde, og en kontroll laget her (en
+ * ny push etter byttet) er grønn. T4 hele vakten med ekte Response-objekter og en falsk fetch: paginering, Link-formene,
+ * taket på sider, feil lukker, PR-nummeret og grenen i URL-en, tokenet og `redirect: "error"`. T5 CLI-en som barneprosess.
+ * T6 check.yml: steget står før kodeskanningen, uten `if`, og jobben har `pull-requests: read`.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { API, FAST_ROD, MAKS_SIDER, dom, kjor } from "../basevakt.mjs";
+import { API, FAST_ROD, dom, kjor } from "../basevakt.mjs";
 
 const HER = dirname(fileURLToPath(import.meta.url));
 const feil = [];
@@ -58,23 +59,43 @@ function hendelse(action, medBase, sha = H) {
 
 // ── T1: invarianttesten ────────────────────────────────────────────────────────
 {
-  let n = 0, gronne = 0, avvik = 0, gronnMedBytte = 0;
   const synk = hendelse("synchronize", false);
-  for (const aktivitet of lister(AKT)) {
-    for (const tidslinje of lister(TL)) {
-      n++;
-      const ventet = fasit({ action: "synchronize", medBase: false, hodeSha: H, hodeNa: H, aktivitet, tidslinje });
-      const d = dom({ hendelse: synk, hodeNa: H, aktivitet, tidslinje });
-      if (d.gronn !== ventet) {
-        if (avvik++ < 5) feil.push(`T1: ${JSON.stringify({ aktivitet, tidslinje })}: ventet ${ventet}, fikk ${d.gronn} (${d.grunn})`);
+  const kjoring = (navn, akter, tidslinjer) => {
+    let n = 0, gronne = 0, avvik = 0, gronnMedBytte = 0;
+    for (const aktivitet of akter) {
+      for (const tidslinje of tidslinjer) {
+        n++;
+        const ventet = fasit({ action: "synchronize", medBase: false, hodeSha: H, hodeNa: H, aktivitet, tidslinje });
+        const d = dom({ hendelse: synk, hodeNa: H, aktivitet, tidslinje });
+        if (d.gronn !== ventet) {
+          if (avvik++ < 5) feil.push(`T1: ${navn}: ${JSON.stringify({ aktivitet, tidslinje })}: ventet ${ventet}, fikk ${d.gronn} (${d.grunn})`);
+        }
+        if (ventet) gronne++;
+        if (ventet && tidslinje.some((e) => e.event.includes("base") && !FASIT_UNNTAK.includes(e.event))) gronnMedBytte++;
       }
-      if (ventet) gronne++;
-      if (ventet && tidslinje.some((e) => e.event.includes("base") && !FASIT_UNNTAK.includes(e.event))) gronnMedBytte++;
     }
-  }
-  sjekk("T1", avvik === 0, `${avvik} av ${n} avvik fra fasiten`);
-  sjekk("T1", gronne > 0 && gronne < n && gronnMedBytte > 0, `utvalget er skjevt: ${gronne} grønne, ${gronnMedBytte} med bytte, av ${n}`);
-  tall.T1 = `${n} tilfeller, ${gronne} grønne (${gronnMedBytte} med et bytte før push)`;
+    sjekk("T1", avvik === 0, `${navn}: ${avvik} av ${n} avvik fra fasiten`);
+    sjekk("T1", gronne > 0 && gronne < n && gronnMedBytte > 0, `${navn}: utvalget er skjevt: ${gronne} grønne, ${gronnMedBytte} med bytte, av ${n}`);
+    return `${n} tilfeller, ${gronne} grønne (${gronnMedBytte} med et bytte før push)`;
+  };
+  const bred = kjoring("opptil to", lister(AKT), lister(TL));
+  // E18: tre og fire hendelser fra to navn, ett unntak og `committed` med tre tider, og tre oppføringer fra hode-SHA-en
+  // med tre tider pluss én annen SHA (fire valg, målt til ca. 3 s for dom() alene; seks valg ga 9 s).
+  const tupler = (valg, k) => {
+    let ut = [[]];
+    for (let i = 0; i < k; i++) ut = ut.flatMap((l) => valg.map((v) => [...l, v]));
+    return ut;
+  };
+  const tider = T.slice(0, 3);
+  const liteTl = ["base_ref_changed", "automatic_base_change_succeeded", "automatic_base_change_failed", "committed"].flatMap((event) => tider.map((created_at) => ({ event, created_at })));
+  const liteAkt = [
+    { after: H, activity_type: "push", timestamp: tider[0] },
+    { after: H, activity_type: "force_push", timestamp: tider[1] },
+    { after: H, activity_type: "push", timestamp: tider[2] },
+    { after: ANNEN, activity_type: "push", timestamp: tider[0] },
+  ];
+  const lang = kjoring("tre og fire", tupler(liteAkt, 3), [...tupler(liteTl, 3), ...tupler(liteTl, 4)]);
+  tall.T1 = `opptil to: ${bred}; tre og fire: ${lang}`;
 }
 
 // ── T2: E11 og hode nå ─────────────────────────────────────────────────────────
@@ -138,7 +159,7 @@ function svar(status, kropp, link) {
 async function kjorMed({ navn = "pull_request", hend = hendelse("synchronize", false), env = {}, ruter }) {
   const kall = [];
   const hent = async (url, valg) => {
-    kall.push({ url, auth: valg?.headers?.Authorization });
+    kall.push({ url, auth: valg?.headers?.Authorization, redirect: valg?.redirect });
     const r = ruter(url);
     return r ?? svar(404, { message: "Not Found" });
   };
@@ -197,10 +218,37 @@ TILFELLER.push(
   ["T4-side2-feiler", { ruter: sider([{ event: "committed" }], { message: "boom" }, 502) }, 1],
   ["T4-lenke-ut", { ruter: sider([], [], 200, "https://evil.example/repos/eier/repo/issues/1/timeline?page=2") }, 1],
 );
+for (const vert of ["http://api.github.com", "https://api.github.com:8443", "https://api.github.com.evil.example", "https://api.github.com@evil.example"]) {
+  TILFELLER.push(["T4-lenke-ut", { form: vert, ruter: sider([], [], 200, `${vert}/repos/${REPO}/issues/1/timeline?per_page=100&page=2`) }, 1]);
+}
 
-for (const [id, oppsett, kode, fast] of TILFELLER) {
+// E15: en neste-lenke vakten ikke kan lese, er rød (feil lukker), ikke «ingen flere sider». Formene er Fables (r4).
+const TL_STI = `/repos/${REPO}/issues/1/timeline`;
+const AKT_STI = `/repos/${REPO}/activity`;
+const L2 = `${API}${TL_STI}?per_page=100&page=2`;
+const aktLenke = (ref, side) => `${API}${AKT_STI}?ref=${ref}&per_page=100&page=${side}`;
+const medLink = (sti, link) => (url) => {
+  const r = standard()(url);
+  if (r && new URL(url).pathname === sti) r.headers.set("link", link);
+  return r;
+};
+for (const [sti, link] of [
+  [TL_STI, `<${L2}>; rel=next`],
+  [TL_STI, `<${L2}>; rel="next"; title="x"`],
+  [TL_STI, `<${L2}>; rel="next last"`],
+  [TL_STI, `<${L2}>; REL="next"`],
+  [TL_STI, `<${L2}>; rel='next'`],
+  [AKT_STI, `<${aktLenke("refs%2Fheads%2Fa,b", 2)}>; rel="next"`],
+]) {
+  TILFELLER.push(["T4-lenke-ulesbar", { form: link, ruter: medLink(sti, link) }, 1]);
+}
+// Kostnadskontrollen: siste side, der grennavnet next-16 bare står inne i URL-ene.
+const prev = `<${aktLenke("refs%2Fheads%2Fnext-16", 1)}>; rel="prev", <${aktLenke("refs%2Fheads%2Fnext-16", 1)}>; rel="first"`;
+TILFELLER.push(["T4-lenke-prev", { form: prev, ruter: medLink(AKT_STI, prev) }, 0]);
+
+for (const [id, { form, ...oppsett }, kode, fast] of TILFELLER) {
   const ut = await kjorMed(oppsett);
-  sjekk(id, ut.kode === kode, `ventet exit ${kode}, fikk ${ut.kode}: ${ut.linjer.join(" | ")}`);
+  sjekk(id, ut.kode === kode, `${form ? `(${form}) ` : ""}ventet exit ${kode}, fikk ${ut.kode}: ${ut.linjer.join(" | ")}`);
   sjekk(id, ut.kall.every((k) => k.url.startsWith(`${API}/repos/${REPO}/`)), `kall utenfor ${API}/repos/${REPO}/: ${ut.kall.map((k) => k.url).join(", ")}`);
   if (kode === 1) {
     sjekk(id, ut.linjer[0]?.startsWith("::error title=basevakt::"), `første linje er ikke en ::error: ${ut.linjer[0]}`);
@@ -220,13 +268,23 @@ for (const [id, oppsett, kode, fast] of TILFELLER) {
   const akt = urler.find((u) => new URL(u).pathname === `/repos/${REPO}/activity`);
   sjekk("T4-gren", akt !== undefined && new URL(akt).searchParams.getAll("ref").length === 1 && new URL(akt).searchParams.get("ref") === "refs/heads/x/y#z&ref=refs/heads/main", `aktivitets-URL-en: ${akt}`);
   sjekk("T4-token-sendt", ut.kall.every((k) => k.auth === "Bearer tok"), "tokenet ble ikke sendt som Bearer");
+  // E17: en omdirigering kunne sendt tokenet videre; hvert kall skal be fetch feile på den.
+  sjekk("T4-token-sendt", ut.kall.every((k) => k.redirect === "error"), `redirect er ikke "error" i hvert kall: ${ut.kall.map((k) => k.redirect).join(", ")}`);
 }
 {
-  // En Link som peker på seg selv: vakten gir opp etter MAKS_SIDER og er rød.
+  // En Link som peker på seg selv: vakten gir opp etter 50 sider og er rød. Tallet står her og importeres ikke (E16), og
+  // ruteren svarer 599 fra kall 60 til tidslinjen, så en vakt uten tak ender også.
+  const TAK = 50;
   const lenke = `${API}/repos/${REPO}/issues/1/timeline?per_page=100&page=2`;
-  const ut = await kjorMed({ ruter: (url) => (new URL(url).pathname.endsWith("/timeline") ? svar(200, [], `<${lenke}>; rel="next"`) : standard()(url)) });
-  const n = ut.kall.filter((k) => new URL(k.url).pathname.endsWith("/timeline")).length;
-  sjekk("T4-maks", ut.kode === 1 && n === MAKS_SIDER, `ventet rødt etter ${MAKS_SIDER} sider, fikk exit ${ut.kode} etter ${n}`);
+  let tlKall = 0;
+  const ut = await kjorMed({
+    ruter: (url) => {
+      if (!new URL(url).pathname.endsWith("/timeline")) return standard()(url);
+      tlKall++;
+      return tlKall >= 60 ? svar(599, "for mange kall") : svar(200, [], `<${lenke}>; rel="next"`);
+    },
+  });
+  sjekk("T4-maks", ut.kode === 1 && tlKall === TAK && ut.linjer[1] === `basevakt: rød: mer enn ${TAK} sider fra /repos/${REPO}/issues/1/timeline`, `ventet rødt etter ${TAK} sider, fikk exit ${ut.kode} etter ${tlKall}: ${ut.linjer.join(" | ")}`);
 }
 tall.T4 = `${TILFELLER.length + 2} tilfeller`;
 

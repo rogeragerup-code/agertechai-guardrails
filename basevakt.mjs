@@ -2,7 +2,7 @@
 /**
  * Basevakten: en PR kan ikke merges med påkrevde sjekker som kjørte mot en annen base enn den PR-en har ved merge.
  *
- * Klassen (19.12.2026, målt i web #212 og i et testrepo): når forelderen i en stablet PR merges og grenen slettes, flytter
+ * Klassen (19.12.2026, målt i et privat repo 2026-10-25 og i et testrepo): når forelderen i en stablet PR merges og grenen slettes, flytter
  * GitHub barnet til main («automatisk basebytte»). Byttet er hendelsen `pull_request` `edited`, og den kjører ikke en
  * arbeidsflyt uten `edited` i `types`. Sjekkene som står grønt, kjørte da mot den gamle basen, og barnet kan merges på dem.
  * Denne vakten er første steg i guardrails-jobben, som er påkrevd i hvert repo med grenvern. Kalleren legger til `edited`, så
@@ -19,7 +19,7 @@
  * begge (målt). Derfor teller hvert navn med `base`, og unntakene er navngitt, så et nytt navn ikke arver et unntak.
  *
  * Feil lukker (CLAUDE.md § 8 regel 20): et HTTP-svar som ikke er 200, et svar som ikke er JSON eller ikke en liste, en neste
- * side som feiler eller peker bort fra api.github.com, mer enn MAKS_SIDER sider, en manglende hode-SHA eller token, en tid som
+ * side som feiler, ikke kan leses eller peker bort fra api.github.com, mer enn MAKS_SIDER sider, en manglende hode-SHA eller token, en tid som
  * ikke kan tolkes, ingen oppføring for hode-SHA-en (fork eller utløpt logg), og en hode-SHA i hendelsen som ikke er PR-ens
  * hode nå (omkjøring av en eldre kjøring). Alt dette er rødt.
  *
@@ -92,7 +92,12 @@ export function dom({ hendelse, hodeNa, aktivitet, tidslinje }) {
 function nesteSide(link) {
   if (typeof link !== "string") return null;
   const m = link.split(",").map((del) => /^\s*<([^>]*)>\s*;\s*rel="next"\s*$/.exec(del)).find(Boolean);
-  if (!m) return null;
+  if (!m) {
+    // E15: står `next` utenfor <…> uten at en del kan leses, er det en neste side vi ikke ser. URL-ene fjernes først, så et
+    // grennavn som next-16 i en prev-lenke ikke teller.
+    if (/next/i.test(link.replace(/<[^>]*>/g, ""))) throw new Feil("Link har en neste-lenke vakten ikke kan lese");
+    return null;
+  }
   let url;
   try {
     url = new URL(m[1]);
