@@ -10,13 +10,23 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `edited` is for the base guard (basevakt.mjs). Without `types`, `pull_request`
+    # runs only on `opened`, `synchronize` and `reopened`, and a base change is
+    # `edited`, also the automatic one when the branch below is deleted (measured
+    # 2026-12-19). Without `edited` the guard never runs on a base change, and the
+    # checks that ran against the old base stay green: remove it and nothing goes
+    # red. The cost: a change to the PR title or body also runs the job.
+    types: [opened, synchronize, reopened, edited]
 
 # Write `permissions` here. Without it the job gets the repo's default for
 # GITHUB_TOKEN, which can change in the settings without showing up in any diff.
-# This job may receive SUPABASE_ACCESS_TOKEN, and it only needs to READ the repo.
-# The reusable workflow inherits this.
+# This job may receive SUPABASE_ACCESS_TOKEN, and it only needs to READ.
+# The reusable workflow can narrow this, never widen it.
 permissions:
   contents: read
+  # The base guard reads issues/{n}/timeline with GITHUB_TOKEN. It answers 403
+  # without this (measured 2026-12-19), and the guard is then red on every PR.
+  pull-requests: read
 
 jobs:
   guardrails:
@@ -24,10 +34,11 @@ jobs:
     # public repo, and this job may hold SUPABASE_ACCESS_TOKEN: moving the tag would
     # run other code with the token, with no change in this file. `ref:` must be
     # pinned too, because the reusable workflow fetches its own script again at that
-    # ref (default `v1`).
-    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@6fabe76f40ef0f7aade402e7a33dba6d51dc6748 # v1
+    # ref (default `v1`). The SHA below is main on 2026-12-20, the merge of the
+    # base guard (#6); `v1` still points to 5dac219, which does not have it.
+    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20
     with:
-      ref: 6fabe76f40ef0f7aade402e7a33dba6d51dc6748 # v1, same SHA as `uses:`
+      ref: 34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20, same SHA as `uses:`
       # Optional: also run the Supabase Security Advisor on every push. Add the
       # SUPABASE_ACCESS_TOKEN repo secret and your project ref to enable it.
       # Omit both to run code checks only (the DB step skips cleanly).

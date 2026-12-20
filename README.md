@@ -14,22 +14,25 @@ on:
   push:
     branches: [main]   # your default branch
   pull_request:
+    types: [opened, synchronize, reopened, edited]   # `edited` is a base change
 permissions:
   contents: read
+  pull-requests: read   # issues/{n}/timeline answers 403 without it
 jobs:
   guardrails:
-    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@6fabe76f40ef0f7aade402e7a33dba6d51dc6748 # v1
+    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20
     with:
-      ref: 6fabe76f40ef0f7aade402e7a33dba6d51dc6748 # v1, same SHA as `uses:`
+      ref: 34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20, same SHA as `uses:`
 ```
 
-That's it. Three things in it are deliberate:
+That's it. Four things in it are deliberate:
 
 - **`push` only on the default branch.** `on: [push, pull_request]` runs everything twice for every push to a branch with an open PR. Measured 2026-08-27: the account ran out of Actions minutes and all CI stopped.
-- **`permissions: contents: read`.** Without it the job gets the repo's default token permissions, which can change in the settings with no diff. The reusable workflow inherits it.
+- **`edited` in `pull_request.types`.** A base change is the `edited` event, and `pull_request` without `types` does not run on it. Without `edited` the base guard (below) never runs when the base changes, and the checks that ran against the old base stay green: remove it and nothing goes red. The cost: a change to the PR title or body also runs the job.
+- **`permissions: contents: read` and `pull-requests: read`.** Without the block the job gets the repo's default token permissions, which can change in the settings with no diff. The base guard reads the PR timeline, which answers 403 without `pull-requests: read`, and the guard is then red on every PR. The reusable workflow can narrow these, never widen them.
 - **Both references pinned to a SHA.** `v1` is a movable tag in a public repo. `ref:` must match `uses:`, because the reusable workflow fetches its own script again at that ref.
 
-The SHA above is the one `v1` pointed to when this was written. Pin the commit you have reviewed. The reusable workflow checks out your repo, fetches the pinned guardrails script, and runs it. (`examples/caller-workflow.yml` is the same file ready to copy.)
+The SHA above is `main` on 2026-12-20, the merge of the base guard (#6). `v1` still points to `5dac219`, which does not have it. Pin the commit you have reviewed. The reusable workflow checks out your repo, fetches the pinned guardrails script, and runs it. (`examples/caller-workflow.yml` is the same file ready to copy.)
 
 ## Base guard — required checks must have run against today's base
 
@@ -41,16 +44,7 @@ The timeline table: every URL in `Link` must be `https://api.github.com/reposito
 
 One push (or **Update branch**) fixes the fixed message about a base change: the push starts the required checks for the new SHA. A required workflow with a path filter the PR does not touch does not start; its check then stays pending and blocks the merge. A push does not fix the other reds: a missing permission, an API failure, a fork, the page cap, or a head branch with more than 100 activity entries (the activity is then more than one page; open the PR again from a new branch).
 
-A caller that pins a commit with the base guard needs two more lines than the snippet above:
-
-```yaml
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-permissions:
-  contents: read
-  pull-requests: read   # issues/{n}/timeline answers 403 without it
-```
+The caller needs two lines for the guard, and both are in the snippet above: `edited` in `pull_request.types` and `pull-requests: read`. A caller that pins a commit with the guard but leaves out `edited` has a guard that never runs on a base change; one that leaves out `pull-requests: read` has a guard that is red on every PR.
 
 Known limits: the window between a base change and the new check being queued has no measured upper bound. Two trials: a merge 3 s after the change went through, and a merge 4 s after was refused with the check queued. `strict` branch protection narrows it, but not when the new base is already in the head. A PR that was merged indirectly (its head already inside a merged train PR) is marked merged in the same second as the base change, with no merge call to stop. The guard reads only the activity the API returns; if that history is incomplete, it judges what it gets. The required check belongs to the commit, not to the PR: two open PRs with the same head SHA share it, and the merge box follows the latest run. Measured in a test repo (2026-12-20): PR B was red after its base change and became mergeable when a title edit on PR A (same SHA, base `main`) gave a green run; B's next run blocked both again. Across the 12 repos, 8 groups of PRs created since 2026-08-01 shared a head SHA, and only one group had two of them open at the same time (4 minutes). The tests that lock the guard run through `npm test` in `selftest.yml`, so a change to `selftest.yml` or to `scripts.test` in `package.json` is read line by line in review: a test cannot catch its own removal.
 
@@ -105,13 +99,15 @@ on:
   push:
     branches: [main]   # your default branch
   pull_request:
+    types: [opened, synchronize, reopened, edited]   # `edited` is a base change
 permissions:
   contents: read
+  pull-requests: read   # issues/{n}/timeline answers 403 without it
 jobs:
   guardrails:
-    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@6fabe76f40ef0f7aade402e7a33dba6d51dc6748 # v1
+    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20
     with:
-      ref: 6fabe76f40ef0f7aade402e7a33dba6d51dc6748 # v1, same SHA as `uses:`
+      ref: 34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20, same SHA as `uses:`
       supabase_project_ref: your-project-ref      # not a secret
     secrets:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}   # repo secret
@@ -161,10 +157,12 @@ Use sparingly. Every suppression is a place a human took responsibility for the 
 
 ## Bumping a rule
 
-Tags are how repos pin a version. When a rule tightens:
+Callers pin a commit SHA, not a tag (see *Adoption*). When a rule tightens:
 
-1. Land the change on `main`, keep `node test/run.mjs` green.
-2. Move the tag: `git tag -f v1 && git push -f origin v1` for a backward-compatible tightening, **or** cut `v2` for a breaking change and bump callers deliberately.
+1. Land the change on `main`, keep `npm test` green (it runs `test/run.mjs` and `test/basevakt.mjs`).
+2. Move each caller's pin, `uses:` and `ref:` in the same commit, after reading the diff from that caller's old pin. Dependabot moves only `uses:`.
+
+Moving `v1` (`git tag -f v1 && git push -f origin v1`) changes no caller that pins a SHA; it only reaches a caller still on `@v1`.
 
 The self-test (`test/run.mjs`) runs a deliberately-insecure fixture and asserts every rule fires exactly once and that a correctly-secured table is **not** flagged. It runs in CI on every push.
 
@@ -189,7 +187,7 @@ This is a **reflex layer** — line-based regexes that catch the naive form of e
 - **`missing-grant` checks service_role, not every role.** It demands a grant to `service_role` because that is the default four repos silently relied on — and for a TABLE the grant must let service_role WRITE (`all`/`insert`/`update`/`delete`; select-only and column-level grants are flagged, because server writes 42501 otherwise). It cannot know whether `authenticated` or `anon` also need one — that is still a review question. `create or replace` of a function/view an EARLIER migration created is skipped (Postgres keeps the ACL) unless a `drop` sits between them (ordered by file AND offset, since HR drops and re-creates inside one file) or the SAME file drops the name anywhere — that is the fleet's signature-change pattern (HR 000089: new signature first, old one dropped after), and the new signature is a new object with no ACL. Gaps: the match is by NAME, so an overload added WITHOUT dropping the old one (`f(text)` beside an existing `f(uuid)`) is still treated as a replace; a `grant … on all tables in schema public` placed BEFORE the `create` in the same file still counts; DDL built dynamically via `execute` and SQL outside `supabase/migrations/` (e.g. a `docs/*.sql` pasted into the prod SQL editor) are not seen; and `alter default privileges … to service_role` only counts when dated **≥ 2026-10-30**, because Supabase's own revoke on that day undoes every earlier one — including the copy every pg_dump baseline carries. The first draft counted those, which made the rule inert in every repo with a baseline: the fleet preflight read "0 findings, identical" and measured nothing, and only a probe migration that should have been flagged exposed it. Positive control since then: a probe migration in each of the 7 repos with migrations is flagged. Also pre-existing and unrelated: `missing-rls` strips `--` comments but not `/* … */` blocks, so a block-commented `create table` still counts there.
 - **`test-suite-unregistered` proves registration, not enforcement.** It sees that a name is listed; it cannot see whether the runner actually compares the list against the directory, or in which direction. A repo could list every suite in a dead constant and pass. The runtime half is the local runner's job — and neither half survives the whole workflow file being deleted, which no guard can prevent (a guard cannot guarantee its own invocation).
 - **`secret-in-log` needs the call and the secret on one line**, and `console.log(JSON.stringify(process.env))` — the worst case — carries no secret identifier to match.
-- **Supply chain: the `v1` tag is mutable by design** (see *Bumping a rule*), and it is the one unpinned link in an otherwise SHA-pinned chain. Callers fetch the checker at `@v1`, and the reusable workflow hands `SUPABASE_ACCESS_TOKEN` to the fetched `db-advisor.mjs`. Anyone who can force-push this repo's tags executes code in every consumer's CI with that secret in the environment. Single-owner repo, branch-protected — accepted; if the ownership model ever widens, switch callers to SHA pins.
+- **Supply chain: the `v1` tag is mutable.** Callers pin both `uses:` and `ref:` to a commit SHA (see *Adoption*), so moving the tag changes nothing in them. A caller on `@v1`, or one that leaves `ref:` at its default `v1`, runs whatever the tag points to, and the reusable workflow hands `SUPABASE_ACCESS_TOKEN` to the fetched `db-advisor.mjs`: anyone who can push this repo's tags then runs code in that caller's CI with the secret in the environment. A pinned caller runs whatever its pin contains, so read the diff from the old pin before moving it.
 
 ### Decision record: no rule for swallowed failure signals (2026-08-21)
 
