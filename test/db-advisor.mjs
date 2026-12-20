@@ -435,7 +435,13 @@ const GRUNN = {
       hendt.push("sluppet");
       if (v) throw v;
     };
-    const ut = await kjorMed(fra(del, () => (hendt.push("kall"), { status, body: { cancel } }), { vent: async () => void hendt.push("pause") }));
+    let ut;
+    try {
+      ut = await kjorMed(fra(del, () => (hendt.push("kall"), { status, body: { cancel } }), { vent: async () => void hendt.push("pause") }));
+    } catch (e) {
+      feil.push(`A6: uferdig ${status} i ${del}, cancel ga ${v?.name ?? "ok"}: kastet ${e?.name}: ${e?.message}`);
+      continue;
+    }
     hendt.push("svar");
     sjekkKall("A6", ut);
     const forsok = del === "security" && status === 503 ? 3 : 1;
@@ -681,7 +687,14 @@ tall.kall = kallTotalt;
 
 if (feil.length) {
   console.error("✗ db-advisor-selvtesten FEILET:");
-  for (const f of feil) console.error(`  - ${f}`);
+  // Høyst fem linjer per vakt. En feil i hvert kall gir tusenvis, og da kan resten av utskriften gå tapt når prosessen avslutter.
+  const antall = {};
+  for (const f of feil) {
+    const id = f.slice(0, f.indexOf(":"));
+    antall[id] = (antall[id] ?? 0) + 1;
+    if (antall[id] <= 5) console.error(`  - ${f}`);
+  }
+  for (const [id, n] of Object.entries(antall)) if (n > 5) console.error(`  … og ${n - 5} til fra ${id}`);
   process.exit(1);
 }
 console.log(`✓ db-advisor-selvtesten bestått: ${Object.entries(tall).map(([k, v]) => `${k} ${v}`).join("; ")}.`);
