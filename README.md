@@ -31,6 +31,31 @@ That's it. Three things in it are deliberate:
 
 The SHA above is the one `v1` pointed to when this was written. Pin the commit you have reviewed. The reusable workflow checks out your repo, fetches the pinned guardrails script, and runs it. (`examples/caller-workflow.yml` is the same file ready to copy.)
 
+## Base guard — required checks must have run against today's base
+
+`basevakt.mjs` is the first check in the job. It is red when the PR's base was changed after its last push, because then the required checks that show green ran against the **old** base. The real case (2026-10-25): a stacked PR's parent was merged and its branch deleted, GitHub moved the child to `main` (an *automatic* base change), and the child was merged 16 s later on checks that had run against the parent branch. A base change is the `pull_request` `edited` event, and a workflow without `edited` in `types` does not run on it, so nothing went red. Across the 12 repos, 16 of 1 519 PRs (measured 2026-12-19) created since 2026-08-01 had a base change, and 6 of them were merged with a merge call and no push after the change. That count is measured from the timelines; that their checks ran against the old base follows from the rule and was not read from each run.
+
+The rule: the last push is the `timestamp` of the oldest entry the API returns in `repos/{o}/{r}/activity` for the head branch whose `after` is the head SHA. A base change is every timeline event whose name contains `base`, except `automatic_base_change_failed`, `base_ref_force_pushed` and `base_ref_deleted`. An automatic change has been measured both as `automatic_base_change_succeeded` alone and together with `base_ref_changed`, and a manual one as `base_ref_changed`, so the guard does not trust a list of known names. It is green only when the last push is strictly later than every base change. A run whose event has `changes.base` (the base change itself) is red regardless of `action` and of the timeline, and a `changes` that is not an object is red. Every value it compares, filters on or puts in a URL is checked for its form first, and a row or field without the form is red; two missing values are never equal. Everything it cannot judge is red: an event that is neither `pull_request` nor `push`, a non-200 answer, a row without its fields, a timeline `Link` header outside a closed table, any `Link` header on the activity (it must be one page), more than 50 pages, a PR from a fork, a time not of the form `YYYY-MM-DDTHH:MM:SSZ` or not a real date, no activity entry for the head SHA (an expired log), and a head SHA that is no longer the PR's head. On `push` it prints one line and passes.
+
+The timeline table: every URL in `Link` must be `https://api.github.com/repositories/{base repo id}/issues/{n}/timeline?per_page=100&page={p}` with `p` a whole number without a leading zero, and each name appears at most once. Page 1 has no `Link` (the only page) or exactly `next` and `last`. A later page has exactly `prev`, `next`, `last` and `first`, or exactly `prev` and `first` (the last page). Where there is a `next`, it must be the following page, and that is the next call. The URLs are compared as text.
+
+One push (or **Update branch**) fixes the fixed message about a base change: the push starts the required checks for the new SHA. A required workflow with a path filter the PR does not touch does not start; its check then stays pending and blocks the merge. A push does not fix the other reds: a missing permission, an API failure, a fork, the page cap, or a head branch with more than 100 activity entries (the activity is then more than one page; open the PR again from a new branch).
+
+A caller that pins a commit with the base guard needs two more lines than the snippet above:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+  pull-requests: read   # issues/{n}/timeline answers 403 without it
+```
+
+Known limits: the window between a base change and the new check being queued has no measured upper bound. Two trials: a merge 3 s after the change went through, and a merge 4 s after was refused with the check queued. `strict` branch protection narrows it, but not when the new base is already in the head. A PR that was merged indirectly (its head already inside a merged train PR) is marked merged in the same second as the base change, with no merge call to stop. The guard reads only the activity the API returns; if that history is incomplete, it judges what it gets. The required check belongs to the commit, not to the PR: two open PRs with the same head SHA share it, and the merge box follows the latest run. Measured in a test repo (2026-12-20): PR B was red after its base change and became mergeable when a title edit on PR A (same SHA, base `main`) gave a green run; B's next run blocked both again. Across the 12 repos, 8 groups of PRs created since 2026-08-01 shared a head SHA, and only one group had two of them open at the same time (4 minutes). The tests that lock the guard run through `npm test` in `selftest.yml`, so a change to `selftest.yml` or to `scripts.test` in `package.json` is read line by line in review: a test cannot catch its own removal.
+
+`basevakt.mjs` is only the entry: it imports `kjor()` from `basevakt-lib.mjs`, calls it and sets the exit code, with no condition. The rule lives in `basevakt-lib.mjs`, which the tests import. The reusable workflow checks out the whole guardrails repo at the pinned ref into `.guardrails/`, so both files are there.
+
 ## Run it locally
 
 ```bash

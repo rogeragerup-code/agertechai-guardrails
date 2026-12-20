@@ -1,0 +1,27 @@
+{
+  "kilde": "privat repo A, manuelt basebytte med PATCH base (S3). Hentet 2026-12-19 med GET og anonymisert: SHA-er og grennavn er byttet mot faste plassholdere (samme ekte verdi gir samme plassholder), actor og andre felt er fjernet, og hendelsesnavn og tider står ordrett.",
+  "hodeNa": "dbaa1fb7180cfb1a2292d83454502810f3672f11",
+  "tidslinje": [
+    {
+      "event": "committed",
+      "sha": "b940c6f77ec6ab2c65781196f2fb644fe8f03e34"
+    },
+    {
+      "event": "committed",
+      "sha": "dbaa1fb7180cfb1a2292d83454502810f3672f11"
+    },
+    {
+      "event": "base_ref_changed",
+      "created_at": "2026-12-19T11:21:00Z"
+    }
+  ],
+  "aktivitet": [
+    {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "dbaa1fb7180cfb1a2292d83454502810f3672f11",
+      "ref": "refs/heads/gren1",
+      "timestamp": "2026-12-19T11:20:37Z",
+      "activity_type": "branch_creation"
+    }
+  ]
+}

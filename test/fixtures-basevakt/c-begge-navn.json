@@ -1,0 +1,115 @@
+{
+  "kilde": "privat repo B, automatisk bytte, begge navnene i samme sekund, merget 16 s etter. Hentet 2026-12-19 med GET og anonymisert: SHA-er og grennavn er byttet mot faste plassholdere (samme ekte verdi gir samme plassholder), actor og andre felt er fjernet, og hendelsesnavn og tider står ordrett.",
+  "hodeNa": "3aa07065222b370094b9efc6728b07e94221c70e",
+  "tidslinje": [
+    {
+      "event": "committed",
+      "sha": "0c61da1d2c240df6b05381fc56bb09f188e69cef"
+    },
+    {
+      "event": "commented",
+      "created_at": "2026-10-25T20:21:12Z"
+    },
+    {
+      "event": "deployed",
+      "created_at": "2026-10-25T20:21:47Z"
+    },
+    {
+      "event": "cross-referenced",
+      "created_at": "2026-10-25T20:22:36Z"
+    },
+    {
+      "event": "committed",
+      "sha": "dc8ade6dd8e9440cc1e24d7ca1d84f11786c033d"
+    },
+    {
+      "event": "deployed",
+      "created_at": "2026-10-25T20:24:12Z"
+    },
+    {
+      "event": "committed",
+      "sha": "e372bea2fd32cb5763f2642a491634afb607c347"
+    },
+    {
+      "event": "deployed",
+      "created_at": "2026-10-25T20:29:52Z"
+    },
+    {
+      "event": "commented",
+      "created_at": "2026-10-25T20:37:08Z"
+    },
+    {
+      "event": "committed",
+      "sha": "99a0364294c194a0b2c3b103d635ed4298197bb6"
+    },
+    {
+      "event": "committed",
+      "sha": "3aa07065222b370094b9efc6728b07e94221c70e"
+    },
+    {
+      "event": "commented",
+      "created_at": "2026-10-25T23:32:58Z"
+    },
+    {
+      "event": "deployed",
+      "created_at": "2026-10-25T23:33:29Z"
+    },
+    {
+      "event": "automatic_base_change_succeeded",
+      "created_at": "2026-10-25T23:40:49Z"
+    },
+    {
+      "event": "base_ref_changed",
+      "created_at": "2026-10-25T23:40:49Z"
+    },
+    {
+      "event": "merged",
+      "created_at": "2026-10-25T23:41:05Z"
+    },
+    {
+      "event": "closed",
+      "created_at": "2026-10-25T23:41:05Z"
+    },
+    {
+      "event": "head_ref_deleted",
+      "created_at": "2026-10-25T23:41:06Z"
+    }
+  ],
+  "aktivitet": [
+    {
+      "before": "3aa07065222b370094b9efc6728b07e94221c70e",
+      "after": "0000000000000000000000000000000000000000",
+      "ref": "refs/heads/gren1/del1",
+      "timestamp": "2026-10-25T23:41:06Z",
+      "activity_type": "branch_deletion"
+    },
+    {
+      "before": "e372bea2fd32cb5763f2642a491634afb607c347",
+      "after": "3aa07065222b370094b9efc6728b07e94221c70e",
+      "ref": "refs/heads/gren1/del1",
+      "timestamp": "2026-10-25T23:32:56Z",
+      "activity_type": "push"
+    },
+    {
+      "before": "dc8ade6dd8e9440cc1e24d7ca1d84f11786c033d",
+      "after": "e372bea2fd32cb5763f2642a491634afb607c347",
+      "ref": "refs/heads/gren1/del1",
+      "timestamp": "2026-10-25T20:29:13Z",
+      "activity_type": "push"
+    },
+    {
+      "before": "0c61da1d2c240df6b05381fc56bb09f188e69cef",
+      "after": "dc8ade6dd8e9440cc1e24d7ca1d84f11786c033d",
+      "ref": "refs/heads/gren1/del1",
+      "timestamp": "2026-10-25T20:23:35Z",
+      "activity_type": "push"
+    },
+    {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "0c61da1d2c240df6b05381fc56bb09f188e69cef",
+      "ref": "refs/heads/gren1/del1",
+      "timestamp": "2026-10-25T20:20:53Z",
+      "activity_type": "branch_creation"
+    }
+  ]
+}

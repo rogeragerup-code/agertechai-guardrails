@@ -8,11 +8,11 @@
     "agertechai-guardrails": "guardrails.mjs"
   },
   "scripts": {
-    "test": "node test/run.mjs",
+    "test": "node test/run.mjs && node test/basevakt.mjs",
     "check": "node guardrails.mjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.6"
   },
   "license": "UNLICENSED"
 }
