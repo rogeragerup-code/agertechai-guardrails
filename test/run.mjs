@@ -252,11 +252,11 @@ assert(
 );
 assert(count(main.output, "missing-grant") === 0, "fixtures: missing-grant fired on the main fixture (all undated)");
 
-// Registreringen (Fable r5 E50, r6 E57): CI kjører bare `npm test`, så `scripts.test` må kjøre begge testene. Påstanden står
-// her også, fordi det er denne testen som fortsatt kjører når `&& node test/basevakt.mjs` fjernes.
+// Registreringen (Fable r5 E50, r6 E57): CI kjører bare `npm test`, så `scripts.test` må kjøre alle testene. Påstanden står
+// her også, fordi det er denne testen som fortsatt kjører når de to andre fjernes.
 const pakke = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8"));
 assert(
-  pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs",
+  pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs",
   `T6-registrering: scripts.test i package.json er ${JSON.stringify(pakke.scripts?.test)}`,
 );
 

@@ -25,7 +25,7 @@
  *
  * Feil lukker (CLAUDE.md § 8 regel 20): en hendelse som verken er `pull_request` eller `push`, et HTTP-svar som ikke er 200,
  * et svar som ikke er JSON eller ikke en liste, en rad eller et felt uten formen, `changes` som ikke er et objekt, en
- * Link-header på tidslinjen utenfor tabellen i E64, en Link-header på aktiviteten (E65), mer enn MAKS_SIDER sider, en fork,
+ * Link-header på tidslinjen utenfor tabellen i E212, en Link-header på aktiviteten (E65), mer enn MAKS_SIDER sider, en fork,
  * en manglende hode-SHA eller token, en tid som ikke kan tolkes, ingen oppføring for hode-SHA-en (utløpt logg), og en
  * hode-SHA i hendelsen som ikke er PR-ens hode nå (omkjøring av en eldre kjøring). Alt dette er rødt, og bare den faste
  * teksten om basebytte rettes av én push.
@@ -54,7 +54,7 @@ const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 // `new Date(Date.parse(s)).toISOString()` er strengen med `.000` foran `Z`. Alt annet er NaN.»
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 // E46 (Fable r5): hver del (skilt med komma) har formen `<URL>; rel="navn"` uten `<` eller `>` i URL-en, og navnet er
-// nøyaktig `next`, `prev`, `first` eller `last`. Hva delene må si, står i E64 over nesteSide.
+// nøyaktig `next`, `prev`, `first` eller `last`. Hva delene må si, står i E64 og E212 over nesteSide.
 const LINK_DEL = /^<([^<>]*)>; rel="(next|prev|first|last)"$/;
 // p i U(p) er et heltall uten ledende null (E64).
 const SIDETALL = /^[1-9][0-9]*$/;
@@ -130,10 +130,16 @@ export function dom({ hendelse, hodeNa, aktivitet, tidslinje }) {
  * (1) ingen `Link`, bare når k = 1: slutt. (2) nøyaktig `next` og `last`, bare når k = 1. (3) nøyaktig `prev`, `next`, `last`
  * og `first`, bare når k > 1. (4) nøyaktig `prev` og `first`, bare når k > 1: slutt. I (2) og (3) må `next` være U(k+1), og
  * neste kall går til den. Alt annet er Feil.» URL-ene sammenlignes som tekst; `prefiks` er U(p) uten p.
+ *
+ * E212 (Fable 20.12.2026, ordrett; strammer E64): «La n være tallet i `last`. På side k godtas de fire formene i E64, og hver
+ * URL har én lovlig verdi: `first` er U(1), `prev` er U(k−1), `next` er U(k+1), og `last` er U(n) med n ≥ k+1. Vakten husker
+ * største n den har sett, N. Form (1) og (4) er slutt, og form (4) godtas bare når k ≥ N. Alt annet er Feil. n kan vokse mellom
+ * sidene. Krymper tidslinjen under lesingen, er det Feil, og en omkjøring leser på nytt.» Uten N stoppet lesingen på side 2
+ * selv om side 1 sa at siste side var 3 (Codex r1 på Aktsoms kaller, 20.12). Gir { url, storste }: url er null ved slutt.
  */
-function nesteSide(link, k, prefiks) {
+function nesteSide(link, k, prefiks, storste) {
   if (link === null) {
-    if (k === 1) return null;
+    if (k === 1) return { url: null, storste };
     throw new Feil(`side ${k} av tidslinjen har ingen Link`);
   }
   const lenker = new Map();
@@ -145,12 +151,20 @@ function nesteSide(link, k, prefiks) {
     lenker.set(m[2], m[1]);
   }
   const navn = [...lenker.keys()].sort().join(",");
-  if (k > 1 && navn === "first,prev") return null;
+  const slutt = k > 1 && navn === "first,prev";
   const forste = k === 1 && navn === "last,next";
   const midt = k > 1 && navn === "first,last,next,prev";
-  if (!forste && !midt) throw new Feil(`Link på side ${k} av tidslinjen har ikke en av de fire formene`);
-  if (lenker.get("next") !== prefiks + (k + 1)) throw new Feil(`next i Link er ikke side ${k + 1}`);
-  return lenker.get("next");
+  if (!slutt && !forste && !midt) throw new Feil(`Link på side ${k} av tidslinjen har ikke en av de fire formene`);
+  for (const [rel, p] of [["first", 1], ["prev", k - 1], ["next", k + 1]]) {
+    if (lenker.has(rel) && lenker.get(rel) !== prefiks + p) throw new Feil(`${rel} i Link er ikke side ${p}`);
+  }
+  if (slutt) {
+    if (k < storste) throw new Feil(`tidslinjen slutter på side ${k}, men en side før sa at siste side er ${storste}`);
+    return { url: null, storste };
+  }
+  const siste = Number(lenker.get("last").slice(prefiks.length));
+  if (siste < k + 1) throw new Feil(`last i Link er side ${siste}, men next er side ${k + 1}`);
+  return { url: lenker.get("next"), storste: Math.max(storste, siste) };
 }
 
 /** Én side: status, JSON og Link-headeren. `sti` er stien som står i meldingene. */
@@ -184,7 +198,7 @@ async function hentAktivitet(sti, sporring, token, hent) {
   return data;
 }
 
-/** Tidslinjen side for side. Første kall går til vaktens egen sti, de neste til U(k+1) fra tabellen i E64. */
+/** Tidslinjen side for side. Første kall går til vaktens egen sti, de neste til U(k+1) etter E212. */
 async function hentTidslinje(repo, nr, baseId, token, hent) {
   const sti = `/repos/${repo}/issues/${nr}/timeline`;
   const idSti = `/repositories/${baseId}/issues/${nr}/timeline`;
@@ -192,12 +206,13 @@ async function hentTidslinje(repo, nr, baseId, token, hent) {
   const alle = [];
   let url = `${API}${sti}?per_page=100`;
   let fra = sti;
+  let storste = 0;
   for (let side = 1; url !== null; side++) {
     if (side > MAKS_SIDER) throw new Feil(`mer enn ${MAKS_SIDER} sider fra ${sti}`);
     const svar = await hentSide(url, fra, token, hent);
     if (!Array.isArray(svar.data)) throw new Feil(`svaret fra ${fra} er ikke en liste`);
     alle.push(...svar.data);
-    url = nesteSide(svar.link, side, prefiks);
+    ({ url, storste } = nesteSide(svar.link, side, prefiks, storste));
     fra = idSti;
   }
   return alle;

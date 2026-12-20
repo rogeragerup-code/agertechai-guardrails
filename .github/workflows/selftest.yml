@@ -17,7 +17,7 @@ jobs:
     # Målt 2026-10-18: 11–14 s.
     timeout-minutes: 10
     steps:
-      # Selftesten kjører bare `npm test` (test/run.mjs og test/basevakt.mjs) — den pusher ingenting, så tokenet skal
+      # Selftesten kjører bare `npm test` (test/run.mjs, test/basevakt.mjs og test/db-advisor.mjs) — den pusher ingenting, så tokenet skal
       # ikke bli liggende i .git/config (checkout v2+ skriver den dit som default). Ett steg, og fila og `scripts.test`
       # i package.json er låst tekst i test/basevakt.mjs (T6-selftest, Fable r5 E50).
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

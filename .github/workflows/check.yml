@@ -22,7 +22,7 @@ on:
         default: ""
     secrets:
       SUPABASE_ACCESS_TOKEN:
-        description: "Supabase personal/management access token for the Advisor check. Optional — the DB check skips when absent."
+        description: "Supabase personal/management access token for the Advisor check. Required when supabase_project_ref is set: the check is red without it, except in runs started by Dependabot."
         required: false
 
 jobs:

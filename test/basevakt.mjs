@@ -8,8 +8,8 @@
  * `changes` også utenfor de gyldige verdiene. Hver generert kjøring krever sitt eksakte antall (F11, Fable r7 E69).
  * T3 de fire målte tidslinjene (anonymisert, test/fixtures-basevakt, låst med sha256) er røde, og en kontroll laget her
  * (en ny push etter byttet) er grønn. T4 hele vakten med ekte Response-objekter og en falsk fetch: hendelsesnavnet, feltene i
- * PR-en, fork, radene, tabellen for tidslinjens Link (E64) med en form og en mutant per betingelse, aktiviteten på én side
- * (E65), det avgjørende på side 3 og side 50, taket på sider, feil lukker med grunnen ordrett, uventede unntak (også fra
+ * PR-en, fork, radene, tabellen for tidslinjens Link (E64 og E212) med en form og en mutant per betingelse, aktiviteten på én
+ * side (E65), det avgjørende på side 2 av 3, side 3 og side 50, tittel- og tekstendringer gjennom hele vakten, taket på sider, feil lukker med grunnen ordrett, uventede unntak (også fra
  * json()), PR-nummeret og grenen i URL-en, tokenet og `redirect: "error"`. T5 CLI-en som barneprosess, også mot et falskt
  * API (test/falsk-fetch.mjs), i kallerens layout under `.guardrails` og gjennom en lenket sti. T6 check.yml og T6-selftest
  * selftest.yml og `scripts.test` er låst tekst (E50), og T6-inngang inngangsfila (E68).
@@ -192,7 +192,7 @@ const BASE_ENDRET = { base: { ref: { from: "gren2" }, sha: { from: ANNEN } } };
   // Ekte former for `edited` (Codex r1): bare tittel, bare tekst, begge, og `base: null`, som er «til stede» etter E11.
   // E66: `action` fra gyldige og ugyldige verdier (også manglende), og `changes` også når den ikke er et objekt.
   const MANGLER = Symbol("mangler");
-  const ACTIONS = ["synchronize", "edited", "opened", MANGLER, 5, "Edited"];
+  const ACTIONS = ["synchronize", "edited", "opened", "reopened", MANGLER, 5, "Edited"];
   const ENDRINGER = [undefined, BASE_ENDRET, { title: { from: "x" } }, { body: { from: "y" } }, { title: { from: "x" }, body: { from: "y" } }, { base: null },
     null, "base", ["base"], 5, {}];
   for (const action of ACTIONS) {
@@ -228,7 +228,7 @@ const BASE_ENDRET = { base: { ref: { from: "gren2" }, sha: { from: ANNEN } } };
     sjekk("T2-form", d.gronn === false && d.fast === false && d.grunn === grunn, `${navn}: ventet rødt (feil lukker) med grunnen «${grunn}», fikk ${JSON.stringify(d)}`);
   }
   sjekk("T2", avvik === 0, `${avvik} av ${n} avvik`);
-  sjekk("T2", n === 133060, `${n} tilfeller, ventet 133060 (F11)`);
+  sjekk("T2", n === 155236, `${n} tilfeller, ventet 155236 (F11)`);
   tall.T2 = `${n} tilfeller`;
 }
 
@@ -294,6 +294,8 @@ async function kjorMed({ navn = "pull_request", hend = hendelse("synchronize"), 
   const kall = [];
   const hent = async (url, valg) => {
     kall.push({ url, auth: valg?.headers?.Authorization, redirect: valg?.redirect });
+    // Vakten leser bare (Codex r1, 20.12): en annen metode enn GET, eller en kropp, får 599.
+    if ((valg?.method ?? "GET") !== "GET" || (valg?.body ?? null) !== null) return svar(599, "vakten skal bare gjøre GET uten kropp");
     const r = ruter(url);
     return r ?? svar(404, { message: "Not Found" });
   };
@@ -338,6 +340,12 @@ const TILFELLER = [
   // E66: Codex' hendelse (F3: `action` mangler, `changes.base` til stede) er fast rød, og `changes` som tekst er Feil.
   ["T4-E11-codex", { hend: { changes: { base: null }, pull_request: { number: 1, head: { sha: H, ref: GREN } } }, ruter: standard() }, 1, "kjøringen ble startet av selve basebyttet (changes.base)", true],
   ["T4-changes-tekst", { hend: hendelse("edited", "base"), ruter: standard() }, 1, "changes i hendelsen er ikke et objekt"],
+  // Tittel- og tekstendringer gjennom hele vakten, ikke bare dom() (Codex r1, 20.12): tidslinjen avgjør, som ved en push.
+  ...[{ title: { from: "x" } }, { body: { from: "y" } }, { title: { from: "x" }, body: { from: "y" } }].flatMap((changes) => [
+    ["T4-tekst-gronn", { form: JSON.stringify(changes), hend: hendelse("edited", changes), ruter: standard(), sider: 3 }, 0],
+    ["T4-tekst-rod", { form: JSON.stringify(changes), hend: hendelse("edited", changes), ruter: standard({ tidslinje: [{ event: "base_ref_changed", created_at: T_ETTER }] }), sider: 3 }, 1, SEN_BYTTE, true],
+  ]),
+  ["T4-403-tidslinje", { ruter: bytt(TL_STI, svar(403, { message: "Resource not accessible by integration" })) }, 1, `HTTP 403 fra ${TL_STI}`],
   ["T4-404", { ruter: bytt(TL_STI, svar(404, { message: "Not Found" })) }, 1, `HTTP 404 fra ${TL_STI}`],
   ["T4-206", { ruter: bytt(TL_STI, svar(206, [])) }, 1, `HTTP 206 fra ${TL_STI}`],
   ["T4-403", { ruter: bytt(AKT_STI, svar(403, { message: "Resource not accessible by integration" })) }, 1, `HTTP 403 fra ${AKT_STI}`],
@@ -403,6 +411,8 @@ TILFELLER.push(
   ["T4-side2-feiler", { ruter: tlRuter({ 1: [C, START(2)], 2: [{ message: "boom" }, undefined, 502] }) }, 1, `HTTP 502 fra ${TL_ID}`],
   // F8 (Fable r7 E69): det avgjørende bare på side 3.
   ["T4-side3", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, MIDT(2, 3)], 3: [BYTTE_ETTER, SLUTT(3)] }), sider: 5 }, 1, SEN_BYTTE, true],
+  // Det avgjørende bare på side 2 av 3 (Codex r1, 20.12): en vakt som bare husker første og siste side, er grønn her.
+  ["T4-side2av3", { ruter: tlRuter({ 1: [C, START(3)], 2: [BYTTE_ETTER, MIDT(2, 3)], 3: [C, SLUTT(3)] }), sider: 5 }, 1, SEN_BYTTE, true],
 );
 {
   // F8 (E69): 50 sider med byttet bare på side 50 er fast rød etter 52 kall (PR-en, aktiviteten og 50 sider).
@@ -465,6 +475,20 @@ TILFELLER.push(
   ["T4-tabell-alle-side1", { ruter: tlRuter({ 1: [C, MIDT(2, 3)] }) }, 1, FORMENE(1)],
   ["T4-tabell-start-side2", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, `<${U(3)}>; rel="next", <${U(3)}>; rel="last"`] }) }, 1, FORMENE(2)],
   ["T4-tabell-uten-link-side2", { ruter: tlRuter({ 1: [C, START(2)], 2: [C] }) }, 1, "side 2 av tidslinjen har ingen Link"],
+  // E212: hver URL har én lovlig verdi, og slutten kan ikke komme før den største siden som er sett. Byttet står på siden
+  // som ikke leses, så en vakt uten regelen er grønn.
+  ["T4-slutt-for-tidlig", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, SLUTT(2)], 3: [BYTTE_ETTER, SLUTT(3)] }), sider: 4 }, 1, "tidslinjen slutter på side 2, men en side før sa at siste side er 3"],
+  ["T4-slutt-for-tidlig-midt", { ruter: tlRuter({ 1: [C, START(2)], 2: [C, MIDT(2, 4)], 3: [C, SLUTT(3)], 4: [BYTTE_ETTER, SLUTT(4)] }), sider: 5 }, 1, "tidslinjen slutter på side 3, men en side før sa at siste side er 4"],
+  ["T4-last-synker", { ruter: tlRuter({ 1: [C, START(4)], 2: [C, MIDT(2, 3)], 3: [C, SLUTT(3)], 4: [BYTTE_ETTER, SLUTT(4)] }), sider: 5 }, 1, "tidslinjen slutter på side 3, men en side før sa at siste side er 4"],
+  ["T4-last-for-lav", { ruter: tlRuter({ 1: [C, START(1)], 2: [C, SLUTT(2)] }) }, 1, "last i Link er side 1, men next er side 2"],
+  ["T4-last-for-lav-midt", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, MIDT(2, 2)], 3: [C, SLUTT(3)] }) }, 1, "last i Link er side 2, men next er side 3"],
+  ["T4-last-enorm", { ruter: tlRuter({ 1: [C, START("9".repeat(400))], 2: [C, SLUTT(2)] }) }, 1, "tidslinjen slutter på side 2, men en side før sa at siste side er Infinity"],
+  ["T4-prev-slutt", { ruter: tlRuter({ 1: [C, START(2)], 2: [C, `<${U(2)}>; rel="prev", <${U(1)}>; rel="first"`] }) }, 1, "prev i Link er ikke side 1"],
+  ["T4-first-slutt", { ruter: tlRuter({ 1: [C, START(2)], 2: [C, `<${U(1)}>; rel="prev", <${U(2)}>; rel="first"`] }) }, 1, "first i Link er ikke side 1"],
+  ["T4-prev-midt", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, MIDT(2, 3).replace(`<${U(1)}>; rel="prev"`, `<${U(3)}>; rel="prev"`)], 3: [C, SLUTT(3)] }) }, 1, "prev i Link er ikke side 1"],
+  ["T4-first-midt", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, MIDT(2, 3).replace(`<${U(1)}>; rel="first"`, `<${U(3)}>; rel="first"`)], 3: [C, SLUTT(3)] }) }, 1, "first i Link er ikke side 1"],
+  // n kan vokse mens tidslinjen leses.
+  ["T4-last-vokser", { ruter: tlRuter({ 1: [C, START(2)], 2: [BYTTE_FOR, MIDT(2, 3)], 3: [C, SLUTT(3)] }), sider: 5 }, 0],
   // E64 snur E61: vaktens egen /repos/-sti i neste-lenken er ikke U(p).
   ["T4-lenke-egen-sti", { ruter: medLink(TL_STI, `<${API}${TL_STI}?per_page=100&page=2>; rel="next", <${U(2)}>; rel="last"`), sider: 3 }, 1, IKKE_SIDE("next")],
 );
@@ -553,7 +577,7 @@ for (const [id, { form, sider: antall, ...oppsett }, kode, grunn, fast] of TILFE
   sjekk("T4-maks", ut.kode === 1 && tlKall === TAK && ut.linjer[1] === `basevakt: rød: mer enn ${TAK} sider fra ${TL_STI}`, `ventet rødt etter ${TAK} sider, fikk exit ${ut.kode} etter ${tlKall}: ${ut.linjer.join(" | ")}`);
 }
 // F11 (E69): antallet tilfeller og kall i T4 er literaler. De fem utenfor TILFELLER er de tre unntakene, T4-nummer og T4-maks.
-sjekk("T4-antall", TILFELLER.length === 88 && kallTotalt === 273, `${TILFELLER.length} tilfeller og ${kallTotalt} kall, ventet 88 og 273 (F11)`);
+sjekk("T4-antall", TILFELLER.length === 107 && kallTotalt === 345, `${TILFELLER.length} tilfeller og ${kallTotalt} kall, ventet 107 og 345 (F11)`);
 tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
 
 // ── T5: CLI-en ─────────────────────────────────────────────────────────────────
@@ -586,6 +610,12 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
     sjekk("T5", gronn.kode === 0 && /^basevakt: grønn: siste push 2026-01-01T00:00:02\.000Z er senere enn 1 basebytte\(r\)\.\n$/.test(gronn.ut), `grønn: exit ${gronn.kode}: ${gronn.ut}`);
     const rod = kjorCli(["--import", falsk, skript], pr("rod"));
     sjekk("T5", rod.kode === 1 && rod.ut.startsWith(`::error title=basevakt::${FAST_ROD}\n`), `rød: exit ${rod.kode}: ${rod.ut}`);
+    // En tekstendring gjennom CLI-en, grønn og rød (Codex r1, 20.12).
+    writeFileSync(hendelsesfil, JSON.stringify({ action: "edited", changes: { body: { from: "y" } }, pull_request: { number: 1, head: { sha: H, ref: GREN } } }));
+    const tekstGronn = kjorCli(["--import", falsk, skript], pr("gronn"));
+    sjekk("T5", tekstGronn.kode === 0 && tekstGronn.ut.startsWith("basevakt: grønn: "), `tekstendring, grønn: exit ${tekstGronn.kode}: ${tekstGronn.ut}`);
+    const tekstRod = kjorCli(["--import", falsk, skript], pr("rod"));
+    sjekk("T5", tekstRod.kode === 1 && tekstRod.ut.startsWith(`::error title=basevakt::${FAST_ROD}\n`), `tekstendring, rød: exit ${tekstRod.kode}: ${tekstRod.ut}`);
     // E48: gjennom en lenket sti (katalogkobling på Windows, symlenke ellers) kjører vakten og dømmer.
     symlinkSync(join(HER, ".."), lenke, "junction");
     const lenket = kjorCli(["--import", falsk, join(lenke, "basevakt.mjs")], pr("rod"));
@@ -616,7 +646,7 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
     unlinkSync(hendelsesfil);
     rmdirSync(tmp);
   }
-  tall.T5 = "7 kjøringer";
+  tall.T5 = "9 kjøringer";
 }
 
 // ── T6: arbeidsflytene er låst tekst (E50) ────────────────────────────────────
@@ -647,7 +677,7 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
     "        default: \"\"",
     "    secrets:",
     "      SUPABASE_ACCESS_TOKEN:",
-    "        description: \"Supabase personal/management access token for the Advisor check. Optional — the DB check skips when absent.\"",
+    "        description: \"Supabase personal/management access token for the Advisor check. Required when supabase_project_ref is set: the check is red without it, except in runs started by Dependabot.\"",
     "        required: false",
     "jobs:",
     "  guardrails:",
@@ -704,20 +734,26 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
     "          node-version: 20",
     "      - run: npm test",
   ]);
-  // E68: inngangsfila uten kommentarlinjer og tomme linjer er lik teksten her, så en betingelse lagt til er rød.
-  const inngang = readFileSync(join(HER, "..", "basevakt.mjs"), "utf8").replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim() !== "" && !/^\s*\/\//.test(l));
-  const INNGANG = [
-    "#!/usr/bin/env node",
-    'import { kjor } from "./basevakt-lib.mjs";',
-    "const { kode, linjer } = await kjor();",
-    "for (const l of linjer) console.log(l);",
-    "process.exitCode = kode;",
-  ];
-  sjekk("T6-inngang", JSON.stringify(inngang) === JSON.stringify(INNGANG), `basevakt.mjs uten kommentarer er ${JSON.stringify(inngang)}`);
-  // Registreringen (Codex r1, rad 14): CI-steget er `npm test`, og `npm test` kjører begge testene.
+  // E68: inngangsfila uten kommentarlinjer og tomme linjer er lik teksten her, så en betingelse lagt til er rød. Det samme
+  // gjelder inngangen til Advisor (E210).
+  for (const [fil, lib, kall] of [
+    ["basevakt.mjs", "./basevakt-lib.mjs", "kjor()"],
+    ["db-advisor.mjs", "./db-advisor-lib.mjs", 'kjor({ rot: process.argv[2] || "." })'],
+  ]) {
+    const inngang = readFileSync(join(HER, "..", fil), "utf8").replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim() !== "" && !/^\s*\/\//.test(l));
+    const INNGANG = [
+      "#!/usr/bin/env node",
+      `import { kjor } from "${lib}";`,
+      `const { kode, linjer } = await ${kall};`,
+      "for (const l of linjer) console.log(l);",
+      "process.exitCode = kode;",
+    ];
+    sjekk("T6-inngang", JSON.stringify(inngang) === JSON.stringify(INNGANG), `${fil} uten kommentarer er ${JSON.stringify(inngang)}`);
+  }
+  // Registreringen (Codex r1, rad 14): CI-steget er `npm test`, og `npm test` kjører alle testene.
   const pakke = JSON.parse(readFileSync(join(HER, "..", "package.json"), "utf8"));
-  sjekk("T6-selftest", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);
-  tall.T6 = "check.yml, selftest.yml, scripts.test og inngangsfila";
+  sjekk("T6-selftest", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);
+  tall.T6 = "check.yml, selftest.yml, scripts.test og de to inngangsfilene";
 }
 
 if (feil.length) {

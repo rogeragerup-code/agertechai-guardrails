@@ -40,7 +40,7 @@ The SHA above is `main` on 2026-12-20, the merge of the base guard (#6). `v1` st
 
 The rule: the last push is the `timestamp` of the oldest entry the API returns in `repos/{o}/{r}/activity` for the head branch whose `after` is the head SHA. A base change is every timeline event whose name contains `base`, except `automatic_base_change_failed`, `base_ref_force_pushed` and `base_ref_deleted`. An automatic change has been measured both as `automatic_base_change_succeeded` alone and together with `base_ref_changed`, and a manual one as `base_ref_changed`, so the guard does not trust a list of known names. It is green only when the last push is strictly later than every base change. A run whose event has `changes.base` (the base change itself) is red regardless of `action` and of the timeline, and a `changes` that is not an object is red. Every value it compares, filters on or puts in a URL is checked for its form first, and a row or field without the form is red; two missing values are never equal. Everything it cannot judge is red: an event that is neither `pull_request` nor `push`, a non-200 answer, a row without its fields, a timeline `Link` header outside a closed table, any `Link` header on the activity (it must be one page), more than 50 pages, a PR from a fork, a time not of the form `YYYY-MM-DDTHH:MM:SSZ` or not a real date, no activity entry for the head SHA (an expired log), and a head SHA that is no longer the PR's head. On `push` it prints one line and passes.
 
-The timeline table: every URL in `Link` must be `https://api.github.com/repositories/{base repo id}/issues/{n}/timeline?per_page=100&page={p}` with `p` a whole number without a leading zero, and each name appears at most once. Page 1 has no `Link` (the only page) or exactly `next` and `last`. A later page has exactly `prev`, `next`, `last` and `first`, or exactly `prev` and `first` (the last page). Where there is a `next`, it must be the following page, and that is the next call. The URLs are compared as text.
+The timeline table: every URL in `Link` must be `https://api.github.com/repositories/{base repo id}/issues/{n}/timeline?per_page=100&page={p}` with `p` a whole number without a leading zero, and each name appears at most once. Page 1 has no `Link` (the only page) or exactly `next` and `last`. A later page has exactly `prev`, `next`, `last` and `first`, or exactly `prev` and `first` (the last page). On page k, `first` must be page 1, `prev` page k−1, `next` page k+1 (that is the next call), and `last` page k+1 or later. The guard remembers the highest `last` it has seen, and a page without `next` ends the timeline only when it is that page or later, so a contradiction (page 1 says the last page is 3, page 2 says it is the last) is red. The timeline may grow while it is read; if it shrinks, the run is red and a re-run reads it again. The URLs are compared as text.
 
 One push (or **Update branch**) fixes the fixed message about a base change: the push starts the required checks for the new SHA. A required workflow with a path filter the PR does not touch does not start; its check then stays pending and blocks the merge. A push does not fix the other reds: a missing permission, an API failure, a fork, the page cap, or a head branch with more than 100 activity entries (the activity is then more than one page; open the PR again from a new branch).
 
@@ -114,8 +114,8 @@ jobs:
 ```
 
 Add `SUPABASE_ACCESS_TOKEN` (a Supabase personal/management token) as a repo secret.
-**Safe by default:** with neither set, the DB step skips — existing callers are
-unaffected. Two lanes run:
+With `supabase_project_ref` empty the DB step doesn't run: a repo that uses Supabase gets
+a reminder, the others one line. Two lanes run:
 
 - **Security** (can fail the build): **fails** CI on `ERROR`-level advisor lints plus
   the two high-signal WARN classes (`anon_security_definer_function_executable`,
@@ -126,12 +126,26 @@ unaffected. Two lanes run:
   perf (`auth.<fn>()` re-evaluated per row), unused/duplicate indexes. A missing index
   is a perf smell, not a vulnerability, so it is reported, not gated.
 
-Neither lane blocks a build on an Advisor API hiccup. An **invalid/revoked token**
-(HTTP 401/403) is treated differently from a hiccup: it still doesn't block (a token
-expiry must not freeze every deploy), but it emits a `::warning` annotation in the
-Checks UI — a dead token silently disables the gate forever, so it must be visible.
-Rotate the secret promptly when you see it. Suppress a verified-safe finding
-(either lane) by adding its `cache_key` to `.guardrails-db-allow`.
+**It fails closed** (since 2026-12-20). With `supabase_project_ref` set, the check is green in
+two cases only: Dependabot started the run (GitHub gives it no repo secrets), or the security
+lane answered 200 with a well-formed list and no blocking finding. Everything else is red:
+
+- A network error, a timeout (15 s), HTTP 429 and 5xx are tried three times, then red. Re-run
+  the job when the Supabase API answers again.
+- HTTP 401/403, an empty `SUPABASE_ACCESS_TOKEN`, any other status, and an answer of another
+  shape are red at once. **An expired or revoked token therefore turns every PR red in every
+  repo that uses it until it is replaced.** A dead token used to give a green check with a warning.
+- A row named `advisor_check_unavailable` is red whatever its level, and the allow file can't
+  silence it: it is the API's own word for "not assessed". Other health rows (`db_not_reachable`,
+  `project_not_active`, …) follow their level, so a WARN there does not mean the database was read.
+
+Why: `edited` runs the job on text edits, so a failed call could replace a red Advisor with a
+green one on the same commit. Measured over 30 days in the fleet: 1 failed call in 809, and that
+run was green. Both endpoints are marked *experimental* in Supabase's OpenAPI document, so the
+shape check reads only what the verdict reads (`lints`, `name`, `level`).
+
+Suppress a verified-safe finding (either lane) by adding its `cache_key` to
+`.guardrails-db-allow`.
 
 Full DB-side floor + the human-review items the Advisor can't check (rate-limit
 coverage, JWT-theft posture, DoS resilience): engineering reference §1.6 +
