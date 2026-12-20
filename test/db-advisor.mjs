@@ -134,7 +134,13 @@ const IKKE_SVAR = /^::error title=Supabase DB advisor::The Supabase Security Adv
     const dommer = [];
     for (const [rot, tillatte] of [[TOM, []], [MED_ALLOW, ["tillatt"]]]) {
       n++;
-      const ut = await kjorMed({ rot, sec: () => json(kropp) });
+      let ut;
+      try {
+        ut = await kjorMed({ rot, sec: () => json(kropp) });
+      } catch (e) {
+        if (avvik++ < 5) feil.push(`A2: ${JSON.stringify(kropp)}: kastet ${e?.name}: ${e?.message}`);
+        continue;
+      }
       sjekkKall("A2", ut);
       const ventet = fasit(JSON.parse(JSON.stringify(kropp)), tillatte);
       dommer.push(ut.kode === 0);
@@ -180,7 +186,7 @@ const UTFALL = {
     n++;
     const rekke = [a, b, c];
     const siste = FORBIGAAENDE.includes(a) ? (FORBIGAAENDE.includes(b) ? 3 : 2) : 1;
-    const ut = await kjorMed({ sec: (i) => UTFALL[rekke[i - 1]]() });
+    const ut = await kjorMed({ sec: (i) => (i > 3 ? json("et fjerde forsøk", 404) : UTFALL[rekke[i - 1]]()) });
     sjekkKall("A3", ut);
     const ventet = rekke[siste - 1] === "ren";
     if ((ut.kode === 0) !== ventet || ut.nSec !== siste || ut.pauser.join() !== [2000, 5000].slice(0, siste - 1).join()) {
@@ -333,7 +339,7 @@ const UTFALL = {
     frist: [() => {}, "no answer within 15 s"],
     videre: [(req, res) => res.writeHead(302, { location: "/annet" }).end(), "HTTP 302"],
   };
-  const tjener = createServer((req, res) => FORMER[req.url.slice(1)][0](req, res));
+  const tjener = createServer((req, res) => (FORMER[req.url.slice(1)]?.[0] ?? (() => res.writeHead(404).end()))(req, res));
   await new Promise((klar) => tjener.listen(0, "127.0.0.1", klar));
   const { port } = tjener.address();
   const ekteTimeout = AbortSignal.timeout.bind(AbortSignal);
