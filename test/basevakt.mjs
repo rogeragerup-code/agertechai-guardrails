@@ -8,17 +8,19 @@
  * `changes` også utenfor de gyldige verdiene. Hver generert kjøring krever sitt eksakte antall (F11, Fable r7 E69).
  * T3 de fire målte tidslinjene (anonymisert, test/fixtures-basevakt, låst med sha256) er røde, og en kontroll laget her
  * (en ny push etter byttet) er grønn. T4 hele vakten med ekte Response-objekter og en falsk fetch: hendelsesnavnet, feltene i
- * PR-en, fork, radene, tabellen for tidslinjens Link (E64 og E212) med en form og en mutant per betingelse, aktiviteten på én
- * side (E65), det avgjørende på side 2 av 3, side 3 og side 50, tittel- og tekstendringer gjennom hele vakten, taket på sider, feil lukker med grunnen ordrett, uventede unntak (også fra
- * json()), PR-nummeret og grenen i URL-en, tokenet og `redirect: "error"`. T5 CLI-en som barneprosess, også mot et falskt
- * API (test/falsk-fetch.mjs), i kallerens layout under `.guardrails` og gjennom en lenket sti. T6 check.yml og T6-selftest
- * selftest.yml og `scripts.test` er låst tekst (E50), og T6-inngang inngangsfila (E68).
+ * PR-en, fork, radene, tabellen for tidslinjens Link (E64 og E233) med en form og en mutant per betingelse, aktiviteten på én
+ * side (E65), det avgjørende på side 2 av 3, side 3 og side 50, tittel- og tekstendringer gjennom hele vakten, taket på sider,
+ * tomme sider, feil lukker med grunnen ordrett, uventede unntak (også fra json()), PR-nummeret og grenen i URL-en, tokenet og
+ * `redirect: "error"`. T4-rader hver rad på 1–5 fulle sider, og T4-rekker alle rekker av `last` mot en fasit for E233. T5
+ * CLI-en som barneprosess, også mot et falskt API (test/falsk-fetch.mjs), i kallerens layout under `.guardrails` og gjennom en
+ * lenket sti. T6 check.yml og T6-selftest selftest.yml og `scripts.test` er låst tekst (E50), T6-inngang inngangsfilene (E68),
+ * og T6-kode at bare nøyaktig 0 er grønt fra dem (E235).
  *
  * Testen holder sine egne konstanter (Fable r5, T1): API-adressen og den faste teksten står her, ikke importert fra vakten.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -313,11 +315,11 @@ async function kjorMed({ navn = "pull_request", hend = hendelse("synchronize"), 
 
 function standard({ pull, aktivitet = [aktRad(H, T_PUSH)], tidslinje = [{ event: "base_ref_changed", created_at: T_FOR }], nr = 1, gren = GREN } = {}) {
   const p = pull ?? { number: nr, head: { sha: H, ref: gren, repo: { id: REPO_ID } }, base: { repo: { id: REPO_ID } } };
+  // Hele URL-en, også `per_page=100` (Codex r2 på G, 20.12): et kall til en annen adresse får 404.
   return (url) => {
-    const u = new URL(url);
-    if (u.pathname === `/repos/${REPO}/pulls/${nr}`) return svar(200, p);
-    if (u.pathname === AKT_STI) return svar(200, aktivitet);
-    if (u.pathname === `/repos/${REPO}/issues/${nr}/timeline`) return svar(200, tidslinje);
+    if (url === `${API}/repos/${REPO}/pulls/${nr}`) return svar(200, p);
+    if (url === `${API}${AKT_STI}?ref=${encodeURIComponent(`refs/heads/${gren}`)}&per_page=100`) return svar(200, aktivitet);
+    if (url === `${API}/repos/${REPO}/issues/${nr}/timeline?per_page=100`) return svar(200, tidslinje);
     return null;
   };
 }
@@ -326,7 +328,10 @@ const medPull = (endre) => {
   endre(p);
   return standard({ pull: p });
 };
-const bytt = (sti, r) => (url) => (new URL(url).pathname === sti ? r : standard()(url));
+const bytt = (sti, r) => (url) => {
+  const vanlig = standard()(url);
+  return vanlig !== null && new URL(url).pathname === sti ? r : vanlig;
+};
 
 // [id, oppsett, exit, grunn (streng ordrett eller RegExp), fast]
 const SEN_BYTTE = /^basebyttet 2026-01-01T00:00:03Z er ikke eldre enn siste push 2026-01-01T00:00:0[12]\.000Z$/;
@@ -339,6 +344,10 @@ const TILFELLER = [
   ["T4-E11", { hend: hendelse("edited", BASE_ENDRET), ruter: standard() }, 1, "kjøringen ble startet av selve basebyttet (changes.base)", true],
   // E66: Codex' hendelse (F3: `action` mangler, `changes.base` til stede) er fast rød, og `changes` som tekst er Feil.
   ["T4-E11-codex", { hend: { changes: { base: null }, pull_request: { number: 1, head: { sha: H, ref: GREN } } }, ruter: standard() }, 1, "kjøringen ble startet av selve basebyttet (changes.base)", true],
+  // Basebyttet sammen med en tittel- eller tekstendring er fortsatt basebyttet (Codex r2 på G, 20.12).
+  ...[{ title: { from: "x" } }, { body: { from: "y" } }, { title: { from: "x" }, body: { from: "y" } }].map((resten) => [
+    "T4-E11-sammen", { form: JSON.stringify(resten), hend: hendelse("edited", { ...resten, ...BASE_ENDRET }), ruter: standard() }, 1, "kjøringen ble startet av selve basebyttet (changes.base)", true,
+  ]),
   ["T4-changes-tekst", { hend: hendelse("edited", "base"), ruter: standard() }, 1, "changes i hendelsen er ikke et objekt"],
   // Tittel- og tekstendringer gjennom hele vakten, ikke bare dom() (Codex r1, 20.12): tidslinjen avgjør, som ved en push.
   ...[{ title: { from: "x" } }, { body: { from: "y" } }, { title: { from: "x" }, body: { from: "y" } }].flatMap((changes) => [
@@ -395,11 +404,10 @@ const IKKE_SIDE = (navn) => `${navn} i Link er ikke en side av denne tidslinjen`
 const FORMENE = (k) => `Link på side ${k} av tidslinjen har ikke en av de fire formene`;
 /** Tidslinjen fra en tabell { side: [kropp, link, status] }: side 1 på vaktens egen sti, side p ≥ 2 på U(p). Ellers 599. */
 const tlRuter = (sider) => (url) => {
-  const u = new URL(url);
-  if (u.pathname === TL_STI) return svar(200, sider[1][0], sider[1][1]);
-  if (u.pathname === TL_ID) {
-    const s = sider[u.searchParams.get("page")];
-    return s === undefined ? svar(599, "siden finnes ikke i testen") : svar(s[2] ?? 200, s[0], s[1]);
+  if (url === `${API}${TL_STI}?per_page=100`) return svar(200, sider[1][0], sider[1][1]);
+  if (new URL(url).pathname === TL_ID) {
+    const p = Object.keys(sider).find((k) => k !== "1" && url === U(k));
+    return p === undefined ? svar(599, "siden finnes ikke i testen") : svar(sider[p][2] ?? 200, sider[p][0], sider[p][1]);
   }
   return standard()(url);
 };
@@ -422,6 +430,28 @@ TILFELLER.push(
   for (let k = 2; k < 50; k++) femti[k] = [C, MIDT(k, 50)];
   femti[50] = [BYTTE_ETTER, SLUTT(50)];
   TILFELLER.push(["T4-side50", { ruter: tlRuter(femti), sider: 52 }, 1, SEN_BYTTE, true]);
+  // Taket (E233): en `last` over 50 er rød på den siden den står, også et tall Number() ikke kan skille (2^53+1) eller ikke
+  // rommer. Tallet 50 står her og importeres ikke (E16). Alle 60 sidene finnes, så en vakt uten tak er grønn.
+  const TAK = "last i Link er over taket på 50 sider";
+  const seksti = { 1: [C, START(60)] };
+  for (let k = 2; k < 60; k++) seksti[k] = [C, MIDT(k, 60)];
+  seksti[60] = [C, SLUTT(60)];
+  TILFELLER.push(
+    ["T4-maks", { ruter: tlRuter(seksti), sider: 3 }, 1, TAK],
+    ["T4-tak-51", { ruter: tlRuter({ 1: [C, START(51)] }), sider: 3 }, 1, TAK],
+    ["T4-tak-midt", { ruter: tlRuter({ 1: [C, START(2)], 2: [C, MIDT(2, 51)], 3: [C, SLUTT(3)] }), sider: 4 }, 1, TAK],
+    ["T4-tak-side50", { ruter: tlRuter({ ...femti, 50: [C, MIDT(50, 51)], 51: [C, SLUTT(51)] }), sider: 52 }, 1, TAK],
+    ["T4-last-2-53", { ruter: tlRuter({ 1: [C, START("9007199254740993")], 2: [C, MIDT(2, "9007199254740992")], 3: [C, SLUTT(3)] }), sider: 3 }, 1, TAK],
+    ["T4-last-enorm", { ruter: tlRuter({ 1: [C, START("9".repeat(400))], 2: [C, SLUTT(2)] }), sider: 3 }, 1, TAK],
+  );
+  // En annonsert side uten rader (E233). Side 1 er ikke annonsert av noen, og kan være tom.
+  const TOM_SIDE = (k) => `side ${k} av tidslinjen er tom, men siden før annonserte den`;
+  TILFELLER.push(
+    ["T4-tom-slutt", { ruter: tlRuter({ 1: [C, START(2)], 2: [[], SLUTT(2)] }), sider: 4 }, 1, TOM_SIDE(2)],
+    ["T4-tom-midt", { ruter: tlRuter({ 1: [C, START(3)], 2: [[], MIDT(2, 3)], 3: [C, SLUTT(3)] }), sider: 4 }, 1, TOM_SIDE(2)],
+    ["T4-tom-side1", { ruter: tlRuter({ 1: [[], START(2)], 2: [BYTTE_FOR, SLUTT(2)] }), sider: 4 }, 0],
+    ["T4-tom-tidslinje", { ruter: standard({ tidslinje: [] }), sider: 3 }, 0],
+  );
 }
 for (const vert of ["https://evil.example", "http://api.github.com", "https://api.github.com:8443", "https://api.github.com.evil.example", "https://api.github.com@evil.example"]) {
   TILFELLER.push(["T4-lenke-ut", { form: vert, ruter: tlRuter({ 1: [[], `<${vert}${TL_ID}?per_page=100&page=2>; rel="next"`] }) }, 1, IKKE_SIDE("next")]);
@@ -431,7 +461,7 @@ for (const vert of ["https://evil.example", "http://api.github.com", "https://ap
 const L2 = U(2);
 const medLink = (sti, link) => (url) => {
   const r = standard()(url);
-  if (r && new URL(url).pathname === sti) r.headers.set("link", link);
+  if (r !== null && new URL(url).pathname === sti) r.headers.set("link", link);
   return r;
 };
 for (const link of [
@@ -477,8 +507,8 @@ TILFELLER.push(
   ["T4-tabell-alle-side1", { ruter: tlRuter({ 1: [C, MIDT(2, 3)] }) }, 1, FORMENE(1)],
   ["T4-tabell-start-side2", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, `<${U(3)}>; rel="next", <${U(3)}>; rel="last"`] }) }, 1, FORMENE(2)],
   ["T4-tabell-uten-link-side2", { ruter: tlRuter({ 1: [C, START(2)], 2: [C] }) }, 1, "side 2 av tidslinjen har ingen Link"],
-  // E222: hver URL har én lovlig verdi, og slutten kan ikke komme før den største siden som er sett. Byttet står på siden
-  // som ikke leses, så en vakt uten regelen er grønn.
+  // E233: hver URL har én lovlig verdi, og slutten kan ikke komme før den største siden som er sett. Headerne motsier
+  // hverandre, og det er rødt alene. I de tre første står det også et sent bytte på siden som ikke leses.
   ["T4-slutt-for-tidlig", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, SLUTT(2)], 3: [BYTTE_ETTER, SLUTT(3)] }), sider: 4 }, 1, "tidslinjen slutter på side 2, men en side før sa at siste side er 3"],
   ["T4-slutt-for-tidlig-midt", { ruter: tlRuter({ 1: [C, START(2)], 2: [C, MIDT(2, 4)], 3: [C, SLUTT(3)], 4: [BYTTE_ETTER, SLUTT(4)] }), sider: 5 }, 1, "tidslinjen slutter på side 3, men en side før sa at siste side er 4"],
   ["T4-last-synker", { ruter: tlRuter({ 1: [C, START(4)], 2: [C, MIDT(2, 3)], 3: [C, SLUTT(3)], 4: [BYTTE_ETTER, SLUTT(4)] }), sider: 4 }, 1, "last i Link er side 3, men en side før sa at siste side er 4"],
@@ -487,7 +517,6 @@ TILFELLER.push(
   ["T4-last-synker-midt", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, MIDT(2, 5)], 3: [C, MIDT(3, 4)], 4: [C, MIDT(4, 5)], 5: [C, SLUTT(5)] }), sider: 5 }, 1, "last i Link er side 4, men en side før sa at siste side er 5"],
   ["T4-last-for-lav", { ruter: tlRuter({ 1: [C, START(1)], 2: [C, SLUTT(2)] }) }, 1, "last i Link er side 1, men next er side 2"],
   ["T4-last-for-lav-midt", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, MIDT(2, 2)], 3: [C, SLUTT(3)] }) }, 1, "last i Link er side 2, men next er side 3"],
-  ["T4-last-enorm", { ruter: tlRuter({ 1: [C, START("9".repeat(400))], 2: [C, SLUTT(2)] }) }, 1, "tidslinjen slutter på side 2, men en side før sa at siste side er Infinity"],
   ["T4-prev-slutt", { ruter: tlRuter({ 1: [C, START(2)], 2: [C, `<${U(2)}>; rel="prev", <${U(1)}>; rel="first"`] }) }, 1, "prev i Link er ikke side 1"],
   ["T4-first-slutt", { ruter: tlRuter({ 1: [C, START(2)], 2: [C, `<${U(1)}>; rel="prev", <${U(2)}>; rel="first"`] }) }, 1, "first i Link er ikke side 1"],
   ["T4-prev-midt", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, MIDT(2, 3).replace(`<${U(1)}>; rel="prev"`, `<${U(3)}>; rel="prev"`)], 3: [C, SLUTT(3)] }) }, 1, "prev i Link er ikke side 1"],
@@ -541,7 +570,7 @@ for (const [id, { form, sider: antall, ...oppsett }, kode, grunn, fast] of TILFE
   for (const [id, oppsett] of [
     ["T4-unntak-hent", (vakt) => ({ ruter: () => { throw vakt; } })],
     ["T4-unntak-les", (vakt) => ({ ruter: standard(), les: () => { throw vakt; } })],
-    ["T4-unntak-json", (vakt) => ({ ruter: (url) => (new URL(url).pathname === TL_STI ? jsonKaster(vakt) : standard()(url)) })],
+    ["T4-unntak-json", (vakt) => ({ ruter: bytt(TL_STI, jsonKaster(vakt)) })],
   ]) {
     const vakt = new Error("vaktpost");
     let kastet = null;
@@ -565,25 +594,67 @@ for (const [id, { form, sider: antall, ...oppsett }, kode, grunn, fast] of TILFE
   sjekk("T4-gren", akt !== undefined && new URL(akt).searchParams.getAll("ref").length === 1 && new URL(akt).searchParams.get("ref") === `refs/heads/${gren}`, `aktivitets-URL-en: ${akt}`);
 }
 {
-  // 60 sider etter tabellen i E64: side 50 har en neste-lenke til side 51, så vakten gir opp etter 50 sider og er rød.
-  // Tallet står her og importeres ikke (E16), og ruteren svarer 599 fra kall 60, så en vakt uten tak ender også.
-  const TAK = 50;
-  let tlKall = 0;
-  const ut = await kjorMed({
-    ruter: (url) => {
-      const u = new URL(url);
-      if (!u.pathname.endsWith("/timeline")) return standard()(url);
-      tlKall++;
-      if (tlKall >= 60) return svar(599, "for mange kall");
-      const k = u.pathname === TL_STI ? 1 : Number(u.searchParams.get("page"));
-      return svar(200, [], k === 1 ? START(60) : MIDT(k, 60));
-    },
-  });
-  sjekk("T4-maks", ut.kode === 1 && tlKall === TAK && ut.linjer[1] === `basevakt: rød: mer enn ${TAK} sider fra ${TL_STI}`, `ventet rødt etter ${TAK} sider, fikk exit ${ut.kode} etter ${tlKall}: ${ut.linjer.join(" | ")}`);
+  // Hver rad på hver side når dommen (Codex r2 på G, 20.12): 1–5 sider med 100 rader, og basebyttet på hver side og rad 0, 50
+  // eller 99, for hver hendelse som leser tidslinjen. Sent bytte er fast rødt. Tidlig er grønt, og utskriften sier at det ble
+  // talt, så et bytte som mistes på veien, er rødt begge veier.
+  const FULL = Array.from({ length: 100 }, () => ({ event: "committed" }));
+  let n = 0, kall = 0, avvik = 0;
+  for (const hend of [hendelse("opened"), hendelse("synchronize"), hendelse("reopened"), hendelse("edited", { title: { from: "x" } })]) {
+    for (let siste = 1; siste <= 5; siste++) for (let p = 1; p <= siste; p++) for (const rad of [0, 50, 99]) for (const sent of [false, true]) {
+      n++;
+      const sider = {};
+      for (let k = 1; k <= siste; k++) {
+        const rader = k === p ? FULL.with(rad, { event: "base_ref_changed", created_at: sent ? T_ETTER : T_FOR }) : FULL;
+        sider[k] = [rader, siste === 1 ? undefined : k === 1 ? START(siste) : k === siste ? SLUTT(k) : MIDT(k, siste)];
+      }
+      const ut = await kjorMed({ hend, ruter: tlRuter(sider) });
+      kall += ut.kall.length;
+      const ventet = sent
+        ? [1, `::error title=basevakt::${FAST_ROD}`, `basevakt: rød: basebyttet ${T_ETTER} er ikke eldre enn siste push 2026-01-01T00:00:02.000Z`]
+        : [0, "basevakt: grønn: siste push 2026-01-01T00:00:02.000Z er senere enn 1 basebytte(r)."];
+      if (JSON.stringify([ut.kode, ...ut.linjer]) !== JSON.stringify(ventet) || ut.kall.length !== siste + 2) {
+        if (avvik++ < 5) feil.push(`T4-rader: ${hend.action}, ${siste} sider, ${sent ? "sent" : "tidlig"} bytte på side ${p} rad ${rad}: exit ${ut.kode}, ${ut.kall.length} kall: ${ut.linjer.join(" | ")}`);
+      }
+    }
+  }
+  sjekk("T4-rader", avvik === 0 && n === 360 && kall === 2040, `${avvik} avvik av ${n} og ${kall} kall, ventet 0 av 360 og 2040`);
+  tall["T4-rader"] = `${n} tilfeller`;
 }
-// F11 (E69): antallet tilfeller og kall i T4 er literaler. De fem utenfor TILFELLER er de tre unntakene, T4-nummer og T4-maks.
-sjekk("T4-antall", TILFELLER.length === 111 && kallTotalt === 359, `${TILFELLER.length} tilfeller og ${kallTotalt} kall, ventet 111 og 359 (F11)`);
-tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
+{
+  // Alle rekker av `last` (1–7) med slutt på side 2–5, og hver av sidene 2 til slutten uten rader (slutt på side 2–4), mot en
+  // fasit skrevet fra setningen i E233. Fasiten gir siden der det skal være rødt, eller 0 for grønt, og antallet kall binder
+  // «på den siden det sees». Grønt er hver rekke der n ikke synker, k+1 ≤ n og n ≤ slutten: 1 + 2 + 5 + 14.
+  const fasitRekke = (rekke, slutt, tom) => {
+    let storst = 0;
+    for (let k = 1; k <= slutt; k++) {
+      if (k === tom) return k;
+      if (k === slutt) return k >= storst ? 0 : k;
+      const tallet = rekke[k - 1];
+      if (tallet < k + 1 || tallet < storst) return k;
+      storst = tallet;
+    }
+  };
+  let n = 0, gronne = 0, avvik = 0;
+  for (let slutt = 2; slutt <= 5; slutt++) for (let nr = 0; nr < 7 ** (slutt - 1); nr++) {
+    const rekke = Array.from({ length: slutt - 1 }, (_, i) => 1 + (Math.floor(nr / 7 ** i) % 7));
+    for (let tom = 1; tom <= (slutt < 5 ? slutt : 1); tom++) {
+      n++;
+      const sider = {};
+      for (let k = 1; k <= slutt; k++) sider[k] = [tom > 1 && k === tom ? [] : C, k === 1 ? START(rekke[0]) : k === slutt ? SLUTT(k) : MIDT(k, rekke[k - 1])];
+      const ut = await kjorMed({ ruter: tlRuter(sider) });
+      const rod = fasitRekke(rekke, slutt, tom > 1 ? tom : null);
+      if (ut.kode !== (rod === 0 ? 0 : 1) || ut.kall.length !== 2 + (rod || slutt)) {
+        if (avvik++ < 5) feil.push(`T4-rekker: last ${rekke}, slutt på side ${slutt}, tom side ${tom > 1 ? tom : "ingen"}: ventet ${rod === 0 ? "grønt" : `rødt på side ${rod}`}, fikk exit ${ut.kode} etter ${ut.kall.length - 2} sider: ${ut.linjer.at(-1)}`);
+      }
+      if (ut.kode === 0) gronne++;
+    }
+  }
+  sjekk("T4-rekker", avvik === 0 && n === 3934 && gronne === 22, `${avvik} avvik av ${n}, ${gronne} grønne; ventet 0 av 3934 og 22`);
+  tall["T4-rekker"] = `${n} rekker, ${gronne} grønne`;
+}
+// F11 (E69): antallet tilfeller og kall i T4 er literaler. De fire utenfor TILFELLER er de tre unntakene og T4-nummer.
+sjekk("T4-antall", TILFELLER.length === 123 && kallTotalt === 447, `${TILFELLER.length} tilfeller og ${kallTotalt} kall, ventet 123 og 447 (F11)`);
+tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
 
 // ── T5: CLI-en ─────────────────────────────────────────────────────────────────
 {
@@ -619,9 +690,11 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
     const rod = kjorCli(["--import", falsk, skript], pr("rod"));
     sjekk("T5", rod.kode === 1 && rod.ut.startsWith(`::error title=basevakt::${FAST_ROD}\n`), `rød: exit ${rod.kode}: ${rod.ut}`);
     // Selve basebyttet er fast rødt mot det grønne API-et, så CLI-en leser hendelsen skriv() la i fila (Codex r1 på G, 20.12).
-    skriv(hendelse("edited", BASE_ENDRET));
-    const base = kjorCli(["--import", falsk, skript], pr("gronn"));
-    sjekk("T5", base.kode === 1 && base.ut === `::error title=basevakt::${FAST_ROD}\nbasevakt: rød: kjøringen ble startet av selve basebyttet (changes.base)\n`, `basebyttet: exit ${base.kode}: ${base.ut}`);
+    for (const changes of [BASE_ENDRET, { title: { from: "x" }, body: { from: "y" }, ...BASE_ENDRET }]) {
+      skriv(hendelse("edited", changes));
+      const base = kjorCli(["--import", falsk, skript], pr("gronn"));
+      sjekk("T5", base.kode === 1 && base.ut === `::error title=basevakt::${FAST_ROD}\nbasevakt: rød: kjøringen ble startet av selve basebyttet (changes.base)\n`, `basebyttet, ${Object.keys(changes)}: exit ${base.kode}: ${base.ut}`);
+    }
     // Tekst- og tittelendringer og `reopened` gjennom CLI-en, grønn og rød.
     for (const h of [hendelse("edited", { body: { from: "y" } }), hendelse("edited", { title: { from: "x" } }), hendelse("edited", { title: { from: "x" }, body: { from: "y" } }), hendelse("reopened")]) {
       const vis = `${h.action} ${JSON.stringify(h.changes)}`;
@@ -661,7 +734,7 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
     unlinkSync(hendelsesfil);
     rmdirSync(tmp);
   }
-  sjekk("T5", kjoringer === 16, `${kjoringer} kjøringer, ventet 16`);
+  sjekk("T5", kjoringer === 17, `${kjoringer} kjøringer, ventet 17`);
   tall.T5 = `${kjoringer} kjøringer`;
 }
 
@@ -762,14 +835,36 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
       `import { kjor } from "${lib}";`,
       `const { kode, linjer } = await ${kall};`,
       "for (const l of linjer) console.log(l);",
-      "process.exitCode = kode;",
+      "process.exitCode = kode === 0 ? 0 : 1;",
     ];
     sjekk("T6-inngang", JSON.stringify(inngang) === JSON.stringify(INNGANG), `${fil} uten kommentarer er ${JSON.stringify(inngang)}`);
   }
+  // E235: bare nøyaktig 0 er grønt. De ekte inngangene kjøres mot et regelbibliotek som gir hver av disse kodene: en rød gren
+  // som mister koden sin, skrev feilen og gikk ut med 0 (Codex r2 på G, 20.12), og Node godtar også teksten "0".
+  const KODER = { null0: "0", en: "1", to: "2", udefinert: "undefined", null: "null", tekst: '"0"', kast: "(() => { throw new Error('vaktpost'); })()" };
+  const rot = mkdtempSync(join(tmpdir(), "basevakt-t6-"));
+  let inngangskjoringer = 0;
+  for (const [inngangen, lib] of [["basevakt.mjs", "basevakt-lib.mjs"], ["db-advisor.mjs", "db-advisor-lib.mjs"]]) {
+    copyFileSync(join(HER, "..", inngangen), join(rot, inngangen));
+    for (const [navn, kode] of Object.entries(KODER)) {
+      inngangskjoringer++;
+      writeFileSync(join(rot, lib), `export const kjor = async () => ({ kode: ${kode}, linjer: ["linjen"] });\n`);
+      let exit = 0;
+      try {
+        execFileSync(process.execPath, [join(rot, inngangen)], { encoding: "utf8", stdio: "pipe", env: { PATH: process.env.PATH } });
+      } catch (e) {
+        if (typeof e.status !== "number") throw e;
+        exit = e.status;
+      }
+      sjekk("T6-kode", exit === (navn === "null0" ? 0 : 1), `${inngangen} med kode ${kode}: exit ${exit}`);
+    }
+  }
+  rmSync(rot, { recursive: true }); // bare mappa denne testen laget med mkdtemp, uten koblinger
+  sjekk("T6-kode", inngangskjoringer === 14, `${inngangskjoringer} kjøringer, ventet 14`);
   // Registreringen (Codex r1, rad 14): CI-steget er `npm test`, og `npm test` kjører alle testene.
   const pakke = JSON.parse(readFileSync(join(HER, "..", "package.json"), "utf8"));
   sjekk("T6-selftest", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);
-  tall.T6 = "check.yml, selftest.yml, scripts.test og de to inngangsfilene";
+  tall.T6 = `check.yml, selftest.yml, scripts.test og de to inngangsfilene med ${inngangskjoringer} koder`;
 }
 
 if (feil.length) {

@@ -254,9 +254,10 @@ assert(
 assert(count(main.output, "missing-grant") === 0, "fixtures: missing-grant fired on the main fixture (all undated)");
 
 // ── File names from the PR can't become a workflow command (Fable E231) ───────
-// The runner reads `::` first on a line and `##[` anywhere on it. Made here, not committed: Windows has no name with a newline,
-// so that half runs in CI. One name per place that prints one: a finding's file, a finding's message, and a warning.
-for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win32" ? [] : [["newline", "a\n::error::x"]])]) {
+// The runner reads `::` first on a line and `##[` anywhere on it, and a bare carriage return also ends a line there. Made here,
+// not committed: Windows has no name with a line break, so those two run in CI. One name per place that prints one: a
+// finding's file, a finding's message, and a warning.
+for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win32" ? [] : [["newline", "a\n::error::x"], ["carriage return", "a\r::error::x"]])]) {
   const dir = mkdtempSync(join(tmpdir(), "guardrails-names-"));
   for (const d of ["src", "supabase/migrations", "supabase/tests"]) mkdirSync(join(dir, d), { recursive: true });
   writeFileSync(join(dir, "supabase/migrations", `${bad}_undated.sql`), "select 1;\n");
@@ -270,7 +271,7 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
   assert(red.exitCode === 1 && count(red.output, "select-star") === 1 && count(red.output, "test-suite-unregistered") === 1 && /1 migration file\(s\) without/.test(red.output), `names (${label}): the red run: exit ${red.exitCode}: ${red.output}`);
   for (const r of [clean, red]) {
     assert(/error\]?(::)?x_undated\.sql/.test(r.output), `names (${label}): the warning does not name the file`);
-    assert(!r.output.split("\n").some((l) => l.includes("##[") || l.trimStart().startsWith("::")), `names (${label}): a line is a workflow command: ${r.output}`);
+    assert(!r.output.split(/\r\n|\r|\n/).some((l) => l.includes("##[") || l.trimStart().startsWith("::")), `names (${label}): a line is a workflow command: ${r.output}`);
   }
 }
 

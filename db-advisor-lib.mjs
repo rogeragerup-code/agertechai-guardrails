@@ -52,19 +52,28 @@ const clean = (v) => (v || "").replace(/[^\x21-\x7E]/g, "");
 const oneLine = (v) => (typeof v === "string" ? v.replace(/[\r\n]+/g, " ").replace(/##\[/g, "# #[") : "");
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+/** A failed read is a plain Error with `code` and `syscall` as text. A TypeError or RangeError is a bug, whatever it carries (E234). */
+const isReadError = (e) => typeof e?.code === "string" && typeof e.syscall === "string" && Object.getPrototypeOf(e) === Error.prototype;
+
 /**
  * Whether the repo uses Supabase, so a missing ref becomes a reminder exactly where it's needed. The outcome is exit 0 either
  * way, so a file the system can't read is "don't know", and the next source decides (E223).
  */
-const isReadError = (e) => typeof e?.code === "string" && typeof e?.syscall === "string";
 function usesSupabase(root) {
+  let text = "null"; // not readable: the folder decides
   try {
-    const pkg = JSON.parse(readFileSync(`${root}/package.json`, "utf8"));
-    const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
-    if (Object.keys(deps).some((d) => d.startsWith("@supabase/"))) return true;
+    text = readFileSync(`${root}/package.json`, "utf8");
   } catch (e) {
-    if (!isReadError(e) && !(e instanceof SyntaxError)) throw e; // not readable, or not JSON: the folder decides
+    if (!isReadError(e)) throw e;
   }
+  let pkg = null;
+  try {
+    pkg = JSON.parse(text);
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e; // not JSON: the folder decides
+  }
+  const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
+  if (Object.keys(deps).some((d) => d.startsWith("@supabase/"))) return true;
   try {
     return statSync(`${root}/supabase`).isDirectory();
   } catch (e) {
@@ -109,14 +118,21 @@ async function release(res) {
   }
 }
 
+/** A failure noAnswer() names is worth another attempt. Anything else is thrown on, and an uncaught exception is red. */
+function retryOrThrow(e) {
+  const reason = noAnswer(e);
+  if (reason === null) throw e;
+  return { reason, retry: true };
+}
+
 /**
- * One call. { lints } when the answer has the form, else { reason, retry }. Only the failures noAnswer() names and a body that
- * is not JSON are caught; anything else is thrown on, and an uncaught exception is red.
+ * One call. { lints } when the answer has the form, else { reason, retry }. Each step has its own catch, so a SyntaxError is
+ * "not JSON" only when it comes from parsing the body (E232).
  */
 async function callOnce(url, token, hent) {
-  let body;
+  let res;
   try {
-    const res = await hent(url, {
+    res = await hent(url, {
       headers: {
         Authorization: `Bearer ${token}`,
         // Some WAFs (Supabase's API is fronted by one) reset UA-less requests at the connection layer.
@@ -126,16 +142,19 @@ async function callOnce(url, token, hent) {
       redirect: "manual", // a 3xx is not an answer of 200
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (res.status !== 200) {
-      await release(res);
-      return { reason: `HTTP ${res.status}`, status: res.status, retry: res.status === 429 || (res.status >= 500 && res.status <= 599) };
-    }
+  } catch (e) {
+    return retryOrThrow(e);
+  }
+  if (res.status !== 200) {
+    await release(res);
+    return { reason: `HTTP ${res.status}`, status: res.status, retry: res.status === 429 || (res.status >= 500 && res.status <= 599) };
+  }
+  let body;
+  try {
     body = await res.json();
   } catch (e) {
-    const reason = noAnswer(e);
-    if (reason !== null) return { reason, retry: true };
     if (e instanceof SyntaxError) return { reason: "the answer is not JSON", retry: false };
-    throw e;
+    return retryOrThrow(e);
   }
   if (!isObject(body) || !Array.isArray(body.lints)) return { reason: "the answer has no list under `lints`", retry: false };
   for (const l of body.lints) {

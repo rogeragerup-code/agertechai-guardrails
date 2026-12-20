@@ -39,7 +39,7 @@ jobs:
     uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20
     with:
       ref: 34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20, same SHA as `uses:`
-      # Optional: also run the Supabase Security Advisor on every push. Add the
+      # Optional: also run the Supabase Security Advisor in every guardrails run. Add the
       # SUPABASE_ACCESS_TOKEN repo secret and your project ref to enable it.
       # Omit both to run code checks only (the DB step skips cleanly).
       # supabase_project_ref: your-project-ref
