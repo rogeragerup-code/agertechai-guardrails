@@ -22,13 +22,13 @@ on:
         default: ""
     secrets:
       SUPABASE_ACCESS_TOKEN:
-        description: "Supabase personal/management access token for the Advisor check. Optional — the DB check skips when absent."
+        description: "Supabase personal/management access token for the Advisor check. Required when supabase_project_ref is set: the check is red without it, except in runs started by Dependabot."
         required: false
 
 jobs:
   guardrails:
     runs-on: ubuntu-latest
-    # Jobben leser bare (to checkouts, setup-node og to node-skript). En kaller som
+    # Jobben leser bare (to checkouts, setup-node og tre node-skript). En kaller som
     # ikke skriver `permissions:` selv, får ellers repoets standard for GITHUB_TOKEN.
     # Her kan den bare snevres inn, aldri utvides, så kallerens blokk gjelder fortsatt.
     # `pull-requests: read` er for basevakten: `issues/{n}/timeline` gir 403 uten den (målt 19.12.2026). Kalleren må gi den

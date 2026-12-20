@@ -8,7 +8,7 @@
     "agertechai-guardrails": "guardrails.mjs"
   },
   "scripts": {
-    "test": "node test/run.mjs && node test/basevakt.mjs",
+    "test": "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs",
     "check": "node guardrails.mjs"
   },
   "engines": {
