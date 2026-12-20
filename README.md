@@ -20,9 +20,9 @@ permissions:
   pull-requests: read   # issues/{n}/timeline answers 403 without it
 jobs:
   guardrails:
-    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20
+    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@810e8ca2669acd6f32783c989529362a1d0a25e0 # guardrails#8
     with:
-      ref: 34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20, same SHA as `uses:`
+      ref: 810e8ca2669acd6f32783c989529362a1d0a25e0 # same SHA as `uses:`
 ```
 
 That's it. Four things in it are deliberate:
@@ -32,7 +32,7 @@ That's it. Four things in it are deliberate:
 - **`permissions: contents: read` and `pull-requests: read`.** Without the block the job gets the repo's default token permissions, which can change in the settings with no diff. The base guard reads the PR timeline, which answers 403 without `pull-requests: read`, and the guard is then red on every PR. The reusable workflow can narrow these, never widen them.
 - **Both references pinned to a SHA.** `v1` is a movable tag in a public repo. `ref:` must match `uses:`, because the reusable workflow fetches its own script again at that ref.
 
-The SHA above is `main` on 2026-12-20, the merge of the base guard (#6). `v1` still points to `5dac219`, which does not have it. Pin the commit you have reviewed. The reusable workflow checks out your repo, fetches the pinned guardrails script, and runs it. (`examples/caller-workflow.yml` is the same file ready to copy.)
+The SHA above is the last code commit in #8, the one that was reviewed and tested. **Pin it or a later one** to get the rules this page describes: `34a6f96` (#6) has the base guard, but its Advisor step is green when the API fails, and `v1` still points to `5dac219`, which has neither. Pin the commit you have reviewed. The reusable workflow checks out your repo, fetches the pinned guardrails script, and runs it. (`examples/caller-workflow.yml` is the same file ready to copy.)
 
 ## Base guard — required checks must have run against today's base
 
@@ -46,7 +46,7 @@ One push (or **Update branch**) fixes the fixed message about a base change: the
 
 The caller needs two lines for the guard, and both are in the snippet above: `edited` in `pull_request.types` and `pull-requests: read`. A caller that pins a commit with the guard but leaves out `edited` has a guard that never runs on a base change; one that leaves out `pull-requests: read` has a guard that is red on every PR.
 
-Known limits: the window between a base change and the new check being queued has no measured upper bound. Two trials: a merge 3 s after the change went through, and a merge 4 s after was refused with the check queued. `strict` branch protection narrows it, but not when the new base is already in the head. A PR that was merged indirectly (its head already inside a merged train PR) is marked merged in the same second as the base change, with no merge call to stop. The guard reads only the activity the API returns; if that history is incomplete, it judges what it gets. The required check belongs to the commit, not to the PR: two open PRs with the same head SHA share it, and the merge box follows the latest run. Measured in a test repo (2026-12-20): PR B was red after its base change and became mergeable when a title edit on PR A (same SHA, base `main`) gave a green run; B's next run blocked both again. Across the 12 repos, 8 groups of PRs created since 2026-08-01 shared a head SHA, and only one group had two of them open at the same time (4 minutes). The tests that lock the guard run through `npm test` in `selftest.yml`, so a change to `selftest.yml` or to `scripts.test` in `package.json` is read line by line in review: a test cannot catch its own removal.
+Known limits: the window between a base change and the new check being queued has no measured upper bound. Two trials: a merge 3 s after the change went through, and a merge 4 s after was refused with the check queued. `strict` branch protection narrows it, but not when the new base is already in the head. A PR that was merged indirectly (its head already inside a merged train PR) is marked merged in the same second as the base change, with no merge call to stop. GitHub runs no `pull_request` workflow while the PR has a merge conflict, so a base change to a branch it conflicts with starts no check, and resolving the conflict on the base alone starts none either (read in the GitHub docs, not tried). Before a merge, read the guard line in a run on the PR itself that started after its last base change. The guard reads only the activity the API returns; if that history is incomplete, it judges what it gets. The required check belongs to the commit, not to the PR: two open PRs with the same head SHA share it, and the merge box follows the latest run. Measured in a test repo (2026-12-20): PR B was red after its base change and became mergeable when a title edit on PR A (same SHA, base `main`) gave a green run; B's next run blocked both again. Across the 12 repos, 8 groups of PRs created since 2026-08-01 shared a head SHA, and only one group had two of them open at the same time (4 minutes). The tests that lock the guard run through `npm test` in `selftest.yml`, so a change to `selftest.yml` or to `scripts.test` in `package.json` is read line by line in review: a test cannot catch its own removal.
 
 `basevakt.mjs` is only the entry: it imports `kjor()` from `basevakt-lib.mjs`, calls it and sets the exit code, with no condition. The rule lives in `basevakt-lib.mjs`, which the tests import. The reusable workflow checks out the whole guardrails repo at the pinned ref into `.guardrails/`, so both files are there.
 
@@ -105,9 +105,9 @@ permissions:
   pull-requests: read   # issues/{n}/timeline answers 403 without it
 jobs:
   guardrails:
-    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20
+    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@810e8ca2669acd6f32783c989529362a1d0a25e0 # guardrails#8
     with:
-      ref: 34a6f96ed5e59aa49b893f4210e47bea62cab9d6 # main 2026-12-20, same SHA as `uses:`
+      ref: 810e8ca2669acd6f32783c989529362a1d0a25e0 # same SHA as `uses:`
       supabase_project_ref: your-project-ref      # not a secret
     secrets:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}   # repo secret
@@ -128,7 +128,7 @@ after it when security gave a usable answer:
   vulnerability, so it is reported, not gated. It gets one attempt, and no answer from it, and
   no network error or timeout there, makes the job red. Only a bug in the script does.
 
-**It fails closed** (since 2026-12-20). With `supabase_project_ref` set, the check is green in
+**It fails closed** from `810e8ca` (#8) on. `34a6f96` (#6), the last pin before it, has the old step, which is green when the API fails. With `supabase_project_ref` set, the check is green in
 two cases only: the token is empty **and** Dependabot started the run (GitHub gives it no repo
 secrets), or the security lane answered 200 with a well-formed list and no blocking finding.
 Everything else is red:
