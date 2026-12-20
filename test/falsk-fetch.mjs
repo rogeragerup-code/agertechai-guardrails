@@ -12,7 +12,7 @@ const svar = (kropp) => new Response(JSON.stringify(kropp), { status: 200 });
 
 globalThis.fetch = async (url, valg) => {
   const u = String(url);
-  if ((valg?.method ?? "GET") !== "GET" || (valg?.body ?? null) !== null) return new Response("bare GET uten kropp", { status: 599 });
+  if (![undefined, "GET"].includes(valg?.method) || (valg?.body ?? null) !== null) return new Response("bare GET uten kropp", { status: 599 });
   if (scenario !== "gronn" && scenario !== "rod") return new Response("ukjent scenario", { status: 599 });
   if (u === "https://api.github.com/repos/eier/repo/pulls/1") {
     return svar({ number: 1, head: { sha: H, ref: "gren1", repo: { id: 4242 } }, base: { repo: { id: 4242 } } });

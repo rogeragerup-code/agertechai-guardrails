@@ -9,7 +9,7 @@ const svar = (lints) => new Response(JSON.stringify({ lints }), { status: 200 })
 
 globalThis.fetch = async (url, valg) => {
   const ikke = new Response("ukjent kall", { status: 404 });
-  if ((valg?.method ?? "GET") !== "GET" || (valg?.body ?? null) !== null) return ikke;
+  if (![undefined, "GET"].includes(valg?.method) || (valg?.body ?? null) !== null) return ikke;
   if (valg?.headers?.Authorization !== "Bearer tok") return ikke;
   if (url === `${BASE}performance`) return svar([]);
   if (url !== `${BASE}security`) return ikke;

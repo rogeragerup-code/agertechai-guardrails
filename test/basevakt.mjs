@@ -295,7 +295,7 @@ async function kjorMed({ navn = "pull_request", hend = hendelse("synchronize"), 
   const hent = async (url, valg) => {
     kall.push({ url, auth: valg?.headers?.Authorization, redirect: valg?.redirect });
     // Vakten leser bare (Codex r1, 20.12): en annen metode enn GET, eller en kropp, får 599.
-    if ((valg?.method ?? "GET") !== "GET" || (valg?.body ?? null) !== null) return svar(599, "vakten skal bare gjøre GET uten kropp");
+    if (![undefined, "GET"].includes(valg?.method) || (valg?.body ?? null) !== null) return svar(599, "vakten skal bare gjøre GET uten kropp");
     const r = ruter(url);
     return r ?? svar(404, { message: "Not Found" });
   };
@@ -345,6 +345,8 @@ const TILFELLER = [
     ["T4-tekst-gronn", { form: JSON.stringify(changes), hend: hendelse("edited", changes), ruter: standard(), sider: 3 }, 0],
     ["T4-tekst-rod", { form: JSON.stringify(changes), hend: hendelse("edited", changes), ruter: standard({ tidslinje: [{ event: "base_ref_changed", created_at: T_ETTER }] }), sider: 3 }, 1, SEN_BYTTE, true],
   ]),
+  ["T4-reopened-gronn", { hend: hendelse("reopened"), ruter: standard(), sider: 3 }, 0],
+  ["T4-reopened-rod", { hend: hendelse("reopened"), ruter: standard({ tidslinje: [{ event: "base_ref_changed", created_at: T_ETTER }] }), sider: 3 }, 1, SEN_BYTTE, true],
   ["T4-403-tidslinje", { ruter: bytt(TL_STI, svar(403, { message: "Resource not accessible by integration" })) }, 1, `HTTP 403 fra ${TL_STI}`],
   ["T4-404", { ruter: bytt(TL_STI, svar(404, { message: "Not Found" })) }, 1, `HTTP 404 fra ${TL_STI}`],
   ["T4-206", { ruter: bytt(TL_STI, svar(206, [])) }, 1, `HTTP 206 fra ${TL_STI}`],
@@ -475,11 +477,14 @@ TILFELLER.push(
   ["T4-tabell-alle-side1", { ruter: tlRuter({ 1: [C, MIDT(2, 3)] }) }, 1, FORMENE(1)],
   ["T4-tabell-start-side2", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, `<${U(3)}>; rel="next", <${U(3)}>; rel="last"`] }) }, 1, FORMENE(2)],
   ["T4-tabell-uten-link-side2", { ruter: tlRuter({ 1: [C, START(2)], 2: [C] }) }, 1, "side 2 av tidslinjen har ingen Link"],
-  // E212: hver URL har én lovlig verdi, og slutten kan ikke komme før den største siden som er sett. Byttet står på siden
+  // E222: hver URL har én lovlig verdi, og slutten kan ikke komme før den største siden som er sett. Byttet står på siden
   // som ikke leses, så en vakt uten regelen er grønn.
   ["T4-slutt-for-tidlig", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, SLUTT(2)], 3: [BYTTE_ETTER, SLUTT(3)] }), sider: 4 }, 1, "tidslinjen slutter på side 2, men en side før sa at siste side er 3"],
   ["T4-slutt-for-tidlig-midt", { ruter: tlRuter({ 1: [C, START(2)], 2: [C, MIDT(2, 4)], 3: [C, SLUTT(3)], 4: [BYTTE_ETTER, SLUTT(4)] }), sider: 5 }, 1, "tidslinjen slutter på side 3, men en side før sa at siste side er 4"],
-  ["T4-last-synker", { ruter: tlRuter({ 1: [C, START(4)], 2: [C, MIDT(2, 3)], 3: [C, SLUTT(3)], 4: [BYTTE_ETTER, SLUTT(4)] }), sider: 5 }, 1, "tidslinjen slutter på side 3, men en side før sa at siste side er 4"],
+  ["T4-last-synker", { ruter: tlRuter({ 1: [C, START(4)], 2: [C, MIDT(2, 3)], 3: [C, SLUTT(3)], 4: [BYTTE_ETTER, SLUTT(4)] }), sider: 4 }, 1, "last i Link er side 3, men en side før sa at siste side er 4"],
+  // Synker og vokser igjen (Codex r1 på G, 20.12): ingen side er rød på slutten, så bare n ≥ N på hver side fanger det.
+  ["T4-last-synker-vokser", { ruter: tlRuter({ 1: [C, START(4)], 2: [C, MIDT(2, 3)], 3: [C, MIDT(3, 4)], 4: [C, SLUTT(4)] }), sider: 4 }, 1, "last i Link er side 3, men en side før sa at siste side er 4"],
+  ["T4-last-synker-midt", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, MIDT(2, 5)], 3: [C, MIDT(3, 4)], 4: [C, MIDT(4, 5)], 5: [C, SLUTT(5)] }), sider: 5 }, 1, "last i Link er side 4, men en side før sa at siste side er 5"],
   ["T4-last-for-lav", { ruter: tlRuter({ 1: [C, START(1)], 2: [C, SLUTT(2)] }) }, 1, "last i Link er side 1, men next er side 2"],
   ["T4-last-for-lav-midt", { ruter: tlRuter({ 1: [C, START(3)], 2: [C, MIDT(2, 2)], 3: [C, SLUTT(3)] }) }, 1, "last i Link er side 2, men next er side 3"],
   ["T4-last-enorm", { ruter: tlRuter({ 1: [C, START("9".repeat(400))], 2: [C, SLUTT(2)] }) }, 1, "tidslinjen slutter på side 2, men en side før sa at siste side er Infinity"],
@@ -577,7 +582,7 @@ for (const [id, { form, sider: antall, ...oppsett }, kode, grunn, fast] of TILFE
   sjekk("T4-maks", ut.kode === 1 && tlKall === TAK && ut.linjer[1] === `basevakt: rød: mer enn ${TAK} sider fra ${TL_STI}`, `ventet rødt etter ${TAK} sider, fikk exit ${ut.kode} etter ${tlKall}: ${ut.linjer.join(" | ")}`);
 }
 // F11 (E69): antallet tilfeller og kall i T4 er literaler. De fem utenfor TILFELLER er de tre unntakene, T4-nummer og T4-maks.
-sjekk("T4-antall", TILFELLER.length === 107 && kallTotalt === 345, `${TILFELLER.length} tilfeller og ${kallTotalt} kall, ventet 107 og 345 (F11)`);
+sjekk("T4-antall", TILFELLER.length === 111 && kallTotalt === 359, `${TILFELLER.length} tilfeller og ${kallTotalt} kall, ventet 111 og 359 (F11)`);
 tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
 
 // ── T5: CLI-en ─────────────────────────────────────────────────────────────────
@@ -586,8 +591,11 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
   const falsk = pathToFileURL(join(HER, "falsk-fetch.mjs")).href;
   const tmp = mkdtempSync(join(tmpdir(), "basevakt-t5-"));
   const hendelsesfil = join(tmp, "hendelse.json");
-  writeFileSync(hendelsesfil, JSON.stringify({ action: "synchronize", pull_request: { number: 1, head: { sha: H, ref: GREN } } }));
+  const skriv = (h) => writeFileSync(hendelsesfil, JSON.stringify(h));
+  skriv(hendelse("synchronize"));
+  let kjoringer = 0;
   const kjorCli = (args, env, cwd = undefined) => {
+    kjoringer++;
     try {
       return { kode: 0, ut: execFileSync(process.execPath, args, { encoding: "utf8", cwd, env: { PATH: process.env.PATH, ...env } }) };
     } catch (e) {
@@ -610,12 +618,19 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
     sjekk("T5", gronn.kode === 0 && /^basevakt: grønn: siste push 2026-01-01T00:00:02\.000Z er senere enn 1 basebytte\(r\)\.\n$/.test(gronn.ut), `grønn: exit ${gronn.kode}: ${gronn.ut}`);
     const rod = kjorCli(["--import", falsk, skript], pr("rod"));
     sjekk("T5", rod.kode === 1 && rod.ut.startsWith(`::error title=basevakt::${FAST_ROD}\n`), `rød: exit ${rod.kode}: ${rod.ut}`);
-    // En tekstendring gjennom CLI-en, grønn og rød (Codex r1, 20.12).
-    writeFileSync(hendelsesfil, JSON.stringify({ action: "edited", changes: { body: { from: "y" } }, pull_request: { number: 1, head: { sha: H, ref: GREN } } }));
-    const tekstGronn = kjorCli(["--import", falsk, skript], pr("gronn"));
-    sjekk("T5", tekstGronn.kode === 0 && tekstGronn.ut.startsWith("basevakt: grønn: "), `tekstendring, grønn: exit ${tekstGronn.kode}: ${tekstGronn.ut}`);
-    const tekstRod = kjorCli(["--import", falsk, skript], pr("rod"));
-    sjekk("T5", tekstRod.kode === 1 && tekstRod.ut.startsWith(`::error title=basevakt::${FAST_ROD}\n`), `tekstendring, rød: exit ${tekstRod.kode}: ${tekstRod.ut}`);
+    // Selve basebyttet er fast rødt mot det grønne API-et, så CLI-en leser hendelsen skriv() la i fila (Codex r1 på G, 20.12).
+    skriv(hendelse("edited", BASE_ENDRET));
+    const base = kjorCli(["--import", falsk, skript], pr("gronn"));
+    sjekk("T5", base.kode === 1 && base.ut === `::error title=basevakt::${FAST_ROD}\nbasevakt: rød: kjøringen ble startet av selve basebyttet (changes.base)\n`, `basebyttet: exit ${base.kode}: ${base.ut}`);
+    // Tekst- og tittelendringer og `reopened` gjennom CLI-en, grønn og rød.
+    for (const h of [hendelse("edited", { body: { from: "y" } }), hendelse("edited", { title: { from: "x" } }), hendelse("edited", { title: { from: "x" }, body: { from: "y" } }), hendelse("reopened")]) {
+      const vis = `${h.action} ${JSON.stringify(h.changes)}`;
+      skriv(h);
+      const g = kjorCli(["--import", falsk, skript], pr("gronn"));
+      sjekk("T5", g.kode === 0 && g.ut.startsWith("basevakt: grønn: "), `${vis}, grønn: exit ${g.kode}: ${g.ut}`);
+      const r = kjorCli(["--import", falsk, skript], pr("rod"));
+      sjekk("T5", r.kode === 1 && r.ut.startsWith(`::error title=basevakt::${FAST_ROD}\n`), `${vis}, rød: exit ${r.kode}: ${r.ut}`);
+    }
     // E48: gjennom en lenket sti (katalogkobling på Windows, symlenke ellers) kjører vakten og dømmer.
     symlinkSync(join(HER, ".."), lenke, "junction");
     const lenket = kjorCli(["--import", falsk, join(lenke, "basevakt.mjs")], pr("rod"));
@@ -646,7 +661,8 @@ tall.T4 = `${TILFELLER.length + 5} tilfeller, ${kallTotalt} kall`;
     unlinkSync(hendelsesfil);
     rmdirSync(tmp);
   }
-  tall.T5 = "9 kjøringer";
+  sjekk("T5", kjoringer === 16, `${kjoringer} kjøringer, ventet 16`);
+  tall.T5 = `${kjoringer} kjøringer`;
 }
 
 // ── T6: arbeidsflytene er låst tekst (E50) ────────────────────────────────────

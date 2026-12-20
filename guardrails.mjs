@@ -727,18 +727,21 @@ if (existsSync(testsDir) && existsSync(suiteRunner)) {
 // ---------------------------------------------------------------------------
 // Report.
 // ---------------------------------------------------------------------------
+// File names come from the PR. GitHub's runner reads `::` first on a line and the older `##[` anywhere on it as a command
+// (actions/runner, src/Runner.Common/ActionCommand.cs), so a name stays on its line and never carries `##[`.
+const oneLine = (s) => s.replace(/[\r\n]+/g, " ").replace(/##\[/g, "# #[");
 const repoName = relative(join(ROOT, ".."), ROOT) || ROOT;
 if (findings.length === 0) {
   console.log(`✓ guardrails: ${repoName} passed (${codeFiles.length} code files scanned).`);
-  for (const w of warnings) console.log(`  ⚠ ${w}`);
+  for (const w of warnings) console.log(`  ⚠ ${oneLine(w)}`);
   process.exit(0);
 }
 
 console.error(`✗ guardrails: ${findings.length} finding(s) in ${repoName}:\n`);
 for (const f of findings) {
-  console.error(`  [${f.ruleId}] ${f.file}:${f.line}`);
-  console.error(`      ${f.message}\n`);
+  console.error(`  [${f.ruleId}] ${oneLine(f.file)}:${f.line}`);
+  console.error(`      ${oneLine(f.message)}\n`);
 }
-for (const w of warnings) console.error(`  ⚠ ${w}`);
+for (const w of warnings) console.error(`  ⚠ ${oneLine(w)}`);
 console.error(`\nFix the above or suppress a provably-safe line with: // guardrails-allow: <rule-id>`);
 process.exit(1);

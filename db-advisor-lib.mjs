@@ -4,8 +4,8 @@
  *
  * guardrails.mjs can't see the live database. This reads the Supabase Management API advisors in two lanes:
  *   • SECURITY     — fails CI on unambiguous findings (ERROR + high-signal WARN), and when it was not assessed.
- *   • PERFORMANCE  — advisory only (never blocks): unindexed foreign keys, RLS-initplan perf, unused/duplicate indexes. A
- *                    missing index is a perf smell, not a vulnerability, so it is reported, not gated.
+ *   • PERFORMANCE  — advisory only: unindexed foreign keys, RLS-initplan perf, unused/duplicate indexes. A missing index is
+ *                    a perf smell, not a vulnerability, so it is reported, not gated.
  *
  * The rule (Fable 2026-12-20, E209 + E218):
  *   With SUPABASE_PROJECT_REF set, the check is green in two cases only.
@@ -15,6 +15,8 @@
  *       `level` exactly ERROR, WARN or INFO, no row is named `advisor_check_unavailable`, and no row outside the allow list
  *       has `level` ERROR or a `name` in BLOCK_WARN.
  *   Everything else is red. With the ref empty the repo hasn't opted in: a reminder if it uses Supabase, never a failure.
+ *   Performance (E224) uses the same fetch with one attempt. No answer from it, and no network error or timeout there, makes
+ *   the job red. An exception no catch names is a bug in this code, and it is red in both lanes.
  *
  * Why it fails closed: until 2026-12-20 an API error, a dead token (401/403) and an answer of unknown shape were all green.
  * The caller runs on `edited`, so a text edit could replace a red Advisor with a green one on the same SHA. Measured over 30
@@ -44,23 +46,29 @@ const PAUSES_MS = [2000, 5000]; // before attempt 2 and 3
 // Sanitize to printable ASCII: a secret set via a shell pipe (e.g. PowerShell `$t | gh secret set`) can arrive CRLF-tailed /
 // BOM-prefixed, leaving a control char that makes the Authorization header invalid → undici throws before any request.
 const clean = (v) => (v || "").replace(/[^\x21-\x7E]/g, "");
-// Text from the API goes on one line, so it can't start a workflow command (`::error`) of its own.
-const oneLine = (v) => (typeof v === "string" ? v.replace(/[\r\n]+/g, " ") : "");
+// GitHub's runner reads two forms as a command (actions/runner, src/Runner.Common/ActionCommand.cs): `::` first on the line,
+// leading spaces trimmed, and the older `##[` anywhere on it. Text from the API goes on one line behind a fixed sign, and it
+// never contains `##[` (Fable E228 and E231).
+const oneLine = (v) => (typeof v === "string" ? v.replace(/[\r\n]+/g, " ").replace(/##\[/g, "# #[") : "");
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** Whether the repo uses Supabase, so a missing ref becomes a reminder exactly where it's needed. */
+/**
+ * Whether the repo uses Supabase, so a missing ref becomes a reminder exactly where it's needed. The outcome is exit 0 either
+ * way, so a file the system can't read is "don't know", and the next source decides (E223).
+ */
+const isReadError = (e) => typeof e?.code === "string" && typeof e?.syscall === "string";
 function usesSupabase(root) {
   try {
     const pkg = JSON.parse(readFileSync(`${root}/package.json`, "utf8"));
     const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
     if (Object.keys(deps).some((d) => d.startsWith("@supabase/"))) return true;
   } catch (e) {
-    if (e?.code !== "ENOENT" && !(e instanceof SyntaxError)) throw e; // no package.json, or not JSON: the folder decides
+    if (!isReadError(e) && !(e instanceof SyntaxError)) throw e; // not readable, or not JSON: the folder decides
   }
   try {
     return statSync(`${root}/supabase`).isDirectory();
   } catch (e) {
-    if (e?.code !== "ENOENT") throw e;
+    if (!isReadError(e)) throw e;
     return false;
   }
 }
@@ -82,8 +90,28 @@ function readAllow(root) {
 }
 
 /**
- * One call. { lints } when the answer has the form, else { reason, retry }. Only a network error (undici's TypeError with a
- * cause) and our own timeout are caught; anything else is thrown on, and an uncaught exception is red.
+ * The two failures without an answer, by name, else null: our own timeout (the only signal a call gets, so an AbortError can
+ * only be that one), and a network error (undici's TypeError with a cause).
+ */
+function noAnswer(e) {
+  if (e?.name === "TimeoutError" || e?.name === "AbortError") return `no answer within ${TIMEOUT_MS / 1000} s`;
+  if (!(e instanceof TypeError) || e.cause === undefined) return null;
+  const code = e.cause?.code;
+  return `network error${typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}`;
+}
+
+/** Lets go of a body we don't read: an unfinished one keeps the process up until the timeout. The status stays the reason. */
+async function release(res) {
+  try {
+    await res.body?.cancel();
+  } catch (e) {
+    if (noAnswer(e) === null) throw e;
+  }
+}
+
+/**
+ * One call. { lints } when the answer has the form, else { reason, retry }. Only the failures noAnswer() names and a body that
+ * is not JSON are caught; anything else is thrown on, and an uncaught exception is red.
  */
 async function callOnce(url, token, hent) {
   let body;
@@ -99,15 +127,13 @@ async function callOnce(url, token, hent) {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (res.status !== 200) {
+      await release(res);
       return { reason: `HTTP ${res.status}`, status: res.status, retry: res.status === 429 || (res.status >= 500 && res.status <= 599) };
     }
     body = await res.json();
   } catch (e) {
-    if (e?.name === "TimeoutError") return { reason: `no answer within ${TIMEOUT_MS / 1000} s`, retry: true };
-    if (e instanceof TypeError && e.cause !== undefined) {
-      const code = e.cause?.code;
-      return { reason: `network error${typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}`, retry: true };
-    }
+    const reason = noAnswer(e);
+    if (reason !== null) return { reason, retry: true };
     if (e instanceof SyntaxError) return { reason: "the answer is not JSON", retry: false };
     throw e;
   }
@@ -194,7 +220,7 @@ export async function kjor({
     for (const l of advisories) linjer.push(`  · ${show(l)}`);
   }
 
-  // ── PERFORMANCE lane (advisory only — never blocks) ───────────────────────
+  // ── PERFORMANCE lane (advisory only) ──────────────────────────────────────
   // Index/RLS hygiene the static code checker can't see. One attempt: surfaced, not gated.
   const perf = await fetchLane("performance", { ref, token, attempts: 1, hent, vent });
   if (!perf.lints) {
@@ -212,7 +238,7 @@ export async function kjor({
     linjer.push("", `[db-advisor] ${fails.length} BLOCKING security finding(s):`);
     for (const l of fails) {
       linjer.push(`  ✗ ${show(l)}`);
-      if (oneLine(l.remediation)) linjer.push(`      ${oneLine(l.remediation)}`);
+      if (oneLine(l.remediation)) linjer.push(`    → ${oneLine(l.remediation)}`);
     }
     linjer.push("", "Fix these, or — if verified safe — add the finding's cache_key to .guardrails-db-allow.");
     return { kode: 1, linjer };

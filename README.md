@@ -40,7 +40,7 @@ The SHA above is `main` on 2026-12-20, the merge of the base guard (#6). `v1` st
 
 The rule: the last push is the `timestamp` of the oldest entry the API returns in `repos/{o}/{r}/activity` for the head branch whose `after` is the head SHA. A base change is every timeline event whose name contains `base`, except `automatic_base_change_failed`, `base_ref_force_pushed` and `base_ref_deleted`. An automatic change has been measured both as `automatic_base_change_succeeded` alone and together with `base_ref_changed`, and a manual one as `base_ref_changed`, so the guard does not trust a list of known names. It is green only when the last push is strictly later than every base change. A run whose event has `changes.base` (the base change itself) is red regardless of `action` and of the timeline, and a `changes` that is not an object is red. Every value it compares, filters on or puts in a URL is checked for its form first, and a row or field without the form is red; two missing values are never equal. Everything it cannot judge is red: an event that is neither `pull_request` nor `push`, a non-200 answer, a row without its fields, a timeline `Link` header outside a closed table, any `Link` header on the activity (it must be one page), more than 50 pages, a PR from a fork, a time not of the form `YYYY-MM-DDTHH:MM:SSZ` or not a real date, no activity entry for the head SHA (an expired log), and a head SHA that is no longer the PR's head. On `push` it prints one line and passes.
 
-The timeline table: every URL in `Link` must be `https://api.github.com/repositories/{base repo id}/issues/{n}/timeline?per_page=100&page={p}` with `p` a whole number without a leading zero, and each name appears at most once. Page 1 has no `Link` (the only page) or exactly `next` and `last`. A later page has exactly `prev`, `next`, `last` and `first`, or exactly `prev` and `first` (the last page). On page k, `first` must be page 1, `prev` page k−1, `next` page k+1 (that is the next call), and `last` page k+1 or later. The guard remembers the highest `last` it has seen, and a page without `next` ends the timeline only when it is that page or later, so a contradiction (page 1 says the last page is 3, page 2 says it is the last) is red. The timeline may grow while it is read; if it shrinks, the run is red and a re-run reads it again. The URLs are compared as text.
+The timeline table: every URL in `Link` must be `https://api.github.com/repositories/{base repo id}/issues/{n}/timeline?per_page=100&page={p}` with `p` a whole number without a leading zero, and each name appears at most once. Page 1 has no `Link` (the only page) or exactly `next` and `last`. A later page has exactly `prev`, `next`, `last` and `first`, or exactly `prev` and `first` (the last page). On page k, `first` must be page 1, `prev` page k−1, `next` page k+1 (that is the next call), and `last` page k+1 or later and never lower than a `last` already seen. A page without `next` ends the timeline only when it is the highest `last` seen or later, so a contradiction (page 1 says the last page is 3, page 2 says it is the last) is red on the page where it shows. `last` may grow between pages. This catches a page number that goes down; it does not prove that the timeline stood still while it was read. The URLs are compared as text.
 
 One push (or **Update branch**) fixes the fixed message about a base change: the push starts the required checks for the new SHA. A required workflow with a path filter the PR does not touch does not start; its check then stays pending and blocks the merge. A push does not fix the other reds: a missing permission, an API failure, a fork, the page cap, or a head branch with more than 100 activity entries (the activity is then more than one page; open the PR again from a new branch).
 
@@ -114,24 +114,26 @@ jobs:
 ```
 
 Add `SUPABASE_ACCESS_TOKEN` (a Supabase personal/management token) as a repo secret.
-With `supabase_project_ref` empty the DB step doesn't run: a repo that uses Supabase gets
-a reminder, the others one line. Two lanes run:
+With `supabase_project_ref` empty the step makes no API call and is green: a repo that uses Supabase
+gets a reminder, the others one line. With it set, two lanes run:
 
 - **Security** (can fail the build): **fails** CI on `ERROR`-level advisor lints plus
   the two high-signal WARN classes (`anon_security_definer_function_executable`,
   `rls_policy_always_true`), and **reports** the nuanced ones (search_path, intended
   definer fns, `extension_in_public`).
-- **Performance** (advisory only — never blocks): surfaces the index/RLS hygiene the
-  static code checker structurally can't see — unindexed foreign keys, RLS-initplan
-  perf (`auth.<fn>()` re-evaluated per row), unused/duplicate indexes. A missing index
-  is a perf smell, not a vulnerability, so it is reported, not gated.
+- **Performance** (advisory only): surfaces the index/RLS hygiene the static code checker
+  structurally can't see — unindexed foreign keys, RLS-initplan perf (`auth.<fn>()`
+  re-evaluated per row), unused/duplicate indexes. A missing index is a perf smell, not a
+  vulnerability, so it is reported, not gated. It is called once, and no answer from it, and
+  no network error or timeout there, makes the job red. Only a bug in the script does.
 
 **It fails closed** (since 2026-12-20). With `supabase_project_ref` set, the check is green in
-two cases only: Dependabot started the run (GitHub gives it no repo secrets), or the security
-lane answered 200 with a well-formed list and no blocking finding. Everything else is red:
+two cases only: the token is empty **and** Dependabot started the run (GitHub gives it no repo
+secrets), or the security lane answered 200 with a well-formed list and no blocking finding.
+Everything else is red:
 
-- A network error, a timeout (15 s), HTTP 429 and 5xx are tried three times, then red. Re-run
-  the job when the Supabase API answers again.
+- A network error, a timeout (15 s), HTTP 429 and 5xx are tried up to three times, then red.
+  Re-run the job when the Supabase API answers again.
 - HTTP 401/403, an empty `SUPABASE_ACCESS_TOKEN`, any other status, and an answer of another
   shape are red at once. **An expired or revoked token therefore turns every PR red in every
   repo that uses it until it is replaced.** A dead token used to give a green check with a warning.
@@ -142,7 +144,8 @@ lane answered 200 with a well-formed list and no blocking finding. Everything el
 Why: `edited` runs the job on text edits, so a failed call could replace a red Advisor with a
 green one on the same commit. Measured over 30 days in the fleet: 1 failed call in 809, and that
 run was green. Both endpoints are marked *experimental* in Supabase's OpenAPI document, so the
-shape check reads only what the verdict reads (`lints`, `name`, `level`).
+shape check requires only `lints`, and `name` and `level` in each row. `cache_key` is looked up in
+the allow file when it is text, and `detail`, `title` and `remediation` are only printed.
 
 Suppress a verified-safe finding (either lane) by adding its `cache_key` to
 `.guardrails-db-allow`.
@@ -173,12 +176,12 @@ Use sparingly. Every suppression is a place a human took responsibility for the 
 
 Callers pin a commit SHA, not a tag (see *Adoption*). When a rule tightens:
 
-1. Land the change on `main`, keep `npm test` green (it runs `test/run.mjs` and `test/basevakt.mjs`).
+1. Land the change on `main`, keep `npm test` green (it runs `test/run.mjs`, `test/basevakt.mjs` and `test/db-advisor.mjs`).
 2. Move each caller's pin, `uses:` and `ref:` in the same commit, after reading the diff from that caller's old pin. Dependabot moves only `uses:`.
 
 Moving `v1` (`git tag -f v1 && git push -f origin v1`) changes no caller that pins a SHA; it only reaches a caller still on `@v1`.
 
-The self-test (`test/run.mjs`) runs a deliberately-insecure fixture and asserts every rule fires exactly once and that a correctly-secured table is **not** flagged. It runs in CI on every push.
+The self-test (`test/run.mjs`) runs a deliberately-insecure fixture and asserts every rule fires the number of times the fixture expects and that a correctly-secured table is **not** flagged. All three files run in CI on every pull request and on a push to `main`.
 
 ## Why these twelve
 

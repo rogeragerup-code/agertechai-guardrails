@@ -124,18 +124,19 @@ export function dom({ hendelse, hodeNa, aktivitet, tidslinje }) {
 }
 
 /**
- * Neste side av tidslinjen, eller null når side k er siste. E64 (Fable r7, ordrett): «La U(p) være
+ * Leser `Link` på side k av tidslinjen og gir { url, storste }: URL-en til neste side (null når side k er siste) og det største
+ * tallet vakten har sett i `last`. E64 (Fable r7, ordrett): «La U(p) være
  * `https://api.github.com/repositories/{base.repo.id}/issues/{n}/timeline?per_page=100&page={p}`, der p er et heltall uten
  * ledende null. Hver URL i `Link` må være U(p) for en p, og hvert navn står høyst én gang. På side k godtas bare fire former:
  * (1) ingen `Link`, bare når k = 1: slutt. (2) nøyaktig `next` og `last`, bare når k = 1. (3) nøyaktig `prev`, `next`, `last`
  * og `first`, bare når k > 1. (4) nøyaktig `prev` og `first`, bare når k > 1: slutt. I (2) og (3) må `next` være U(k+1), og
  * neste kall går til den. Alt annet er Feil.» URL-ene sammenlignes som tekst; `prefiks` er U(p) uten p.
  *
- * E212 (Fable 20.12.2026, ordrett; strammer E64): «La n være tallet i `last`. På side k godtas de fire formene i E64, og hver
- * URL har én lovlig verdi: `first` er U(1), `prev` er U(k−1), `next` er U(k+1), og `last` er U(n) med n ≥ k+1. Vakten husker
- * største n den har sett, N. Form (1) og (4) er slutt, og form (4) godtas bare når k ≥ N. Alt annet er Feil. n kan vokse mellom
- * sidene. Krymper tidslinjen under lesingen, er det Feil, og en omkjøring leser på nytt.» Uten N stoppet lesingen på side 2
- * selv om side 1 sa at siste side var 3 (Codex r1 på Aktsoms kaller, 20.12). Gir { url, storste }: url er null ved slutt.
+ * E222 (Fable 20.12.2026, ordrett; strammer E64 og erstatter E212): «La n være tallet i `last`, og N største n vakten har sett
+ * (0 før side 1). På side k godtas de fire formene i E64, og hver URL har én lovlig verdi: `first` er U(1), `prev` er U(k−1),
+ * `next` er U(k+1), og `last` er U(n) med n ≥ k+1 og n ≥ N. Form (1) og (4) er slutt, og form (4) godtas bare når k ≥ N. Alt
+ * annet er Feil, på den siden det sees. n kan vokse mellom sidene.» Uten N stoppet lesingen på side 2 selv om side 1 sa at
+ * siste side var 3, og uten n ≥ N var 4, 3, 4 grønn (Codex r1 på Aktsoms kaller og på guardrails#8, 20.12).
  */
 function nesteSide(link, k, prefiks, storste) {
   if (link === null) {
@@ -164,7 +165,8 @@ function nesteSide(link, k, prefiks, storste) {
   }
   const siste = Number(lenker.get("last").slice(prefiks.length));
   if (siste < k + 1) throw new Feil(`last i Link er side ${siste}, men next er side ${k + 1}`);
-  return { url: lenker.get("next"), storste: Math.max(storste, siste) };
+  if (siste < storste) throw new Feil(`last i Link er side ${siste}, men en side før sa at siste side er ${storste}`);
+  return { url: lenker.get("next"), storste: siste };
 }
 
 /** Én side: status, JSON og Link-headeren. `sti` er stien som står i meldingene. */
@@ -198,7 +200,7 @@ async function hentAktivitet(sti, sporring, token, hent) {
   return data;
 }
 
-/** Tidslinjen side for side. Første kall går til vaktens egen sti, de neste til U(k+1) etter E212. */
+/** Tidslinjen side for side. Første kall går til vaktens egen sti, de neste til U(k+1) etter E222. */
 async function hentTidslinje(repo, nr, baseId, token, hent) {
   const sti = `/repos/${repo}/issues/${nr}/timeline`;
   const idSti = `/repositories/${baseId}/issues/${nr}/timeline`;

@@ -4,8 +4,9 @@
  * every rule fires the expected number of times. Run: node test/run.mjs
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -13,7 +14,7 @@ const script = join(__dirname, "..", "guardrails.mjs");
 
 function run(fixtureDir) {
   try {
-    const stdout = execFileSync("node", [script, join(__dirname, fixtureDir)], { encoding: "utf8" });
+    const stdout = execFileSync("node", [script, resolve(__dirname, fixtureDir)], { encoding: "utf8" });
     return { exitCode: 0, output: stdout };
   } catch (e) {
     return { exitCode: e.status, output: (e.stdout || "") + (e.stderr || "") };
@@ -251,6 +252,27 @@ assert(
   "grants: the undated migration was skipped SILENTLY — a skip must be visible",
 );
 assert(count(main.output, "missing-grant") === 0, "fixtures: missing-grant fired on the main fixture (all undated)");
+
+// ── File names from the PR can't become a workflow command (Fable E231) ───────
+// The runner reads `::` first on a line and `##[` anywhere on it. Made here, not committed: Windows has no name with a newline,
+// so that half runs in CI. One name per place that prints one: a finding's file, a finding's message, and a warning.
+for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win32" ? [] : [["newline", "a\n::error::x"]])]) {
+  const dir = mkdtempSync(join(tmpdir(), "guardrails-names-"));
+  for (const d of ["src", "supabase/migrations", "supabase/tests"]) mkdirSync(join(dir, d), { recursive: true });
+  writeFileSync(join(dir, "supabase/migrations", `${bad}_undated.sql`), "select 1;\n");
+  writeFileSync(join(dir, "supabase/tests", "run.mjs"), "// no manifest\n");
+  const clean = run(dir);
+  writeFileSync(join(dir, "src", `${bad}.ts`), "db.from('t').select('*');\n");
+  writeFileSync(join(dir, "supabase/tests", `${bad}_test.sql`), "select 1;\n");
+  const red = run(dir);
+  rmSync(dir, { recursive: true }); // only the folder this test made with mkdtemp
+  assert(clean.exitCode === 0 && count(clean.output, "select-star") === 0 && /1 migration file\(s\) without/.test(clean.output), `names (${label}): the clean run: exit ${clean.exitCode}: ${clean.output}`);
+  assert(red.exitCode === 1 && count(red.output, "select-star") === 1 && count(red.output, "test-suite-unregistered") === 1 && /1 migration file\(s\) without/.test(red.output), `names (${label}): the red run: exit ${red.exitCode}: ${red.output}`);
+  for (const r of [clean, red]) {
+    assert(/error\]?(::)?x_undated\.sql/.test(r.output), `names (${label}): the warning does not name the file`);
+    assert(!r.output.split("\n").some((l) => l.includes("##[") || l.trimStart().startsWith("::")), `names (${label}): a line is a workflow command: ${r.output}`);
+  }
+}
 
 // Registreringen (Fable r5 E50, r6 E57): CI kjører bare `npm test`, så `scripts.test` må kjøre alle testene. Påstanden står
 // her også, fordi det er denne testen som fortsatt kjører når de to andre fjernes.
