@@ -22,6 +22,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { bevist } from "../bevis.mjs";
 import { kjor } from "../db-advisor-lib.mjs";
 
 const HER = dirname(fileURLToPath(import.meta.url));
@@ -72,11 +73,23 @@ async function kjorMed({ env = {}, rot = TOM, sec, perf = perfTom, ...resten }) 
   for (const k of Object.keys(full)) if (full[k] === undefined) delete full[k];
   try {
     const ut = await kjor({ env: full, rot, hent, vent: "vent" in resten ? resten.vent : async (ms) => void pauser.push(ms) });
+    // Hvert grønne utfall har sitt navn, og et rødt har ikke noe: inngangen beviser navnet. Første linje sier hvilket det er, og den
+    // dømmes mot inngangen i A1–A7.
+    const [, ventet] = ut.kode === 0 ? DOM.find(([start]) => ut.linjer[0].startsWith(start)) ?? [] : [];
+    sjekk("A-dom", ut.dom === ventet && (ut.kode === 0) === (ventet !== undefined), `exit ${ut.kode} har navnet ${JSON.stringify(ut.dom)}, ventet ${JSON.stringify(ventet)}: ${ut.linjer[0]}`);
+    if (ut.dom !== undefined) domNavn.add(ut.dom);
     return { ...ut, kall, pauser, frister, nSec: kall.filter((k) => k.url === SEC).length, nPerf: kall.filter((k) => k.url === PERF).length };
   } finally {
     AbortSignal.timeout = ekteTimeout;
   }
 }
+const DOM = [
+  ["[db-advisor] security: ", "judged"],
+  ["[db-advisor] skipped — Dependabot started this run", "Dependabot"],
+  ["[db-advisor] skipped — no Supabase usage detected", "no Supabase"],
+  ["::warning title=Supabase DB advisor gate not wired::", "not wired"],
+];
+const domNavn = new Set();
 // Hvert kall i hele testen: GET uten kropp, tokenet som Bearer, `redirect: "manual"`, og signalet fra en frist på 15 s.
 let kallTotalt = 0;
 function sjekkKall(id, ut) {
@@ -533,10 +546,10 @@ const GRUNN = {
   const GRONN = linjer("[db-advisor] security: 1 row(s) read, 0 blocking, 0 allowed.", "", "[db-advisor] security: 1 advisory finding(s) (not blocking — review per §1.6):", "  · INFO rls_enabled_no_policy: d", ...PERFLINJER, OK);
   const ROD = linjer("[db-advisor] security: 1 row(s) read, 1 blocking, 0 allowed.", ...PERFLINJER, "[db-advisor] 1 BLOCKING security finding(s):", "  ✗ ERROR rls_disabled_in_public: d", "", "Fix these, or — if verified safe — add the finding's cache_key to .guardrails-db-allow.");
   const TILLATT = linjer("[db-advisor] security: 1 row(s) read, 0 blocking, 1 allowed.", ...PERFLINJER, OK);
-  // Kallerens layout: begge filene under `.guardrails`, cwd er kallerens mappe, og argumentene er ordrett som i check.yml.
+  // Kallerens layout: de tre filene under `.guardrails`, cwd er kallerens mappe, og argumentene er ordrett som i check.yml.
   const kaller = mappe("kaller");
   mkdirSync(join(kaller, ".guardrails"));
-  for (const f of ["db-advisor.mjs", "db-advisor-lib.mjs"]) copyFileSync(join(HER, "..", f), join(kaller, ".guardrails", f));
+  for (const f of ["db-advisor.mjs", "db-advisor-lib.mjs", "bevis.mjs"]) copyFileSync(join(HER, "..", f), join(kaller, ".guardrails", f));
   for (const [hvor, skript] of [["repoet", join(HER, "..", "db-advisor.mjs")], ["kallerens layout", ".guardrails/db-advisor.mjs"]]) {
     const gronn = kjorCli(skript, { ADVISOR_A7: "gronn" }, kaller);
     sjekk("A7", gronn.kode === 0 && gronn.ut === GRONN, `${hvor}, grønn: exit ${gronn.kode}: ${gronn.ut}`);
@@ -656,6 +669,7 @@ const GRUNN = {
       sett.push(`${navn} (${[...new Set(spor)].join(" | ")})`);
     }
     AbortSignal.timeout = ekteTimeout;
+    sjekk("A8", sett.length === 6, `${sett.length} former ble dømt, ventet 6`);
     // CLI-en mot en uferdig 401-kropp: kroppen slippes, så prosessen er ute før fristen på 15 s (E225). Grensen på 10 s er
     // romslig med vilje: den skiller bare de to.
     stier.length = 0;
@@ -679,9 +693,11 @@ const GRUNN = {
 {
   // Den samme påstanden står i de to andre testene, så hver av de tre fanger at en av de andre mangler (Codex r1, 20.12).
   const pakke = JSON.parse(readFileSync(join(HER, "..", "package.json"), "utf8"));
-  sjekk("A9-registrering", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);
+  sjekk("A9-registrering", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs && node test/bevis.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);
+  tall.A9 = "scripts.test";
 }
 
+sjekk("A-dom", domNavn.size === 4, `navnene på de grønne utfallene er ${[...domNavn].join(", ")}, ventet fire`);
 rmSync(tmp, { recursive: true }); // bare mappa denne testen laget med mkdtemp, uten koblinger
 tall.kall = kallTotalt;
 
@@ -698,3 +714,4 @@ if (feil.length) {
   process.exit(1);
 }
 console.log(`✓ db-advisor-selvtesten bestått: ${Object.entries(tall).map(([k, v]) => `${k} ${v}`).join("; ")}.`);
+bevist("test_db_advisor", Object.keys(tall), 10);

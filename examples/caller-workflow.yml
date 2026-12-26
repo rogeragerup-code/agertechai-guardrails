@@ -30,19 +30,16 @@ permissions:
 
 jobs:
   guardrails:
-    # Pin BOTH references to a commit SHA, not `@v1`. `v1` is a movable tag in a
-    # public repo, and this job may hold SUPABASE_ACCESS_TOKEN: moving the tag would
-    # run other code with the token, with no change in this file. `ref:` must be
-    # pinned too, because the reusable workflow fetches its own script again at that
-    # ref (default `v1`). The SHA below is the last code commit in #8, with the
-    # base guard and an Advisor step that fails closed; `v1` still points to
-    # 5dac219, which has neither.
-    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@810e8ca2669acd6f32783c989529362a1d0a25e0 # guardrails#8
-    with:
-      ref: 810e8ca2669acd6f32783c989529362a1d0a25e0 # same SHA as `uses:`
-      # Optional: also run the Supabase Security Advisor in every guardrails run. Add the
-      # SUPABASE_ACCESS_TOKEN repo secret and your project ref to enable it.
-      # Omit both to run code checks only (the DB step skips cleanly).
-      # supabase_project_ref: your-project-ref
+    # Pin a commit SHA, not `@v1`. `v1` is a movable tag in a public repo, and this
+    # job may hold SUPABASE_ACCESS_TOKEN: moving the tag would run other code with
+    # the token, with no change in this file. This is the whole pin: the workflow
+    # fetches its scripts from the same commit. The SHA below is the last code
+    # commit in #9. An older one also needs the SHA as `ref:` (README, Adoption).
+    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@b4a792c630b0d59b8c8748497765c62a5a92f070 # guardrails#9
+    # Optional: also run the Supabase Security Advisor in every guardrails run. Add the
+    # SUPABASE_ACCESS_TOKEN repo secret and your project ref to enable it.
+    # Omit both to run code checks only (the DB step skips cleanly).
+    # with:
+    #   supabase_project_ref: your-project-ref
     # secrets:
     #   SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
