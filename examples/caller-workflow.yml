@@ -35,7 +35,7 @@ jobs:
     # the token, with no change in this file. This is the whole pin: the workflow
     # fetches its scripts from the same commit. The SHA below is the last code
     # commit in #9. An older one also needs the SHA as `ref:` (README, Adoption).
-    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@7ab5b60243c7949249a46537b8fdb7004c390c10 # guardrails#9
+    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@b4a792c630b0d59b8c8748497765c62a5a92f070 # guardrails#9
     # Optional: also run the Supabase Security Advisor in every guardrails run. Add the
     # SUPABASE_ACCESS_TOKEN repo secret and your project ref to enable it.
     # Omit both to run code checks only (the DB step skips cleanly).
