@@ -275,6 +275,52 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
   }
 }
 
+// ── Every code file is read, except in the listed folders at the root ────────
+// One violation per file, so the findings ARE the list of files that were read. Each skipped folder has a twin under src/ that is
+// read: `src/app/build/` is a route. Made here, not committed: node_modules is ignored by git, and .well-known by most tools.
+{
+  const dir = mkdtempSync(join(tmpdir(), "guardrails-read-"));
+  const write = (path, text) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  const EXT = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"];
+  const READ = [
+    ...EXT.map((e) => `root.${e}`), "middleware.ts", "instrumentation-client.ts", "sentry.server.config.ts", "eslint.config.mjs",
+    "packages/unknown/deep/a.ts", "supabase/functions/hook/index.ts", "app/a.ts", "lib/a.ts",
+    ...["scripts", "tests", "supabase/tests", "docs", "videos", "dist", "build", "out", "coverage", ".well-known"].map((d) => `src/app/${d}/route.ts`),
+  ];
+  const SKIPPED = [
+    ...["scripts", "tests", "supabase/tests", "docs", "videos", "dist", "build", "out", "coverage"].map((d) => `${d}/deep/a.ts`),
+    "node_modules/a/index.js", "packages/unknown/node_modules/a/index.js", ".next/server/a.js", ".guardrails/guardrails.mjs", ".github/scripts/a.mjs",
+    "src/styles.css", "src/data.json",
+  ];
+  for (const f of [...READ, ...SKIPPED]) write(f, "db.from('t').select('*');\n");
+  const r = run(dir);
+  const hit = [...r.output.matchAll(/\[select-star\] (.+):1$/gm)].map((m) => m[1].replaceAll("\\", "/")).sort();
+  assert(JSON.stringify(hit) === JSON.stringify([...READ].sort()), `read: the files read are ${JSON.stringify(hit)}`);
+  rmSync(dir, { recursive: true }); // only the folder this test made with mkdtemp
+}
+
+// ── Code that is read may not import from a folder that isn't ────────────────
+{
+  const dir = mkdtempSync(join(tmpdir(), "guardrails-import-"));
+  mkdirSync(join(dir, "src/lib"), { recursive: true });
+  const RED = [
+    'import { a } from "../../scripts/lib/a.mjs";', "import a from '../../tests/helpers/a';", 'export * from "../../supabase/tests/a.mjs";', 'import "../../videos/a";',
+    'const a = await import("../../docs/a.mjs");', 'const a = require("../../scripts/a.cjs");', 'import a from "@/scripts/a";', "const a = import(`../../build/a.js`);",
+  ];
+  const GREEN = [
+    'import a from "../scripts/a";', 'import a from "./tests/a";', 'import a from "@/lib/a";', 'import a from "scripts/a";', 'import a from "next/dist/build/a";', 'const path = "../../scripts/a.mjs";',
+    'import a from "../../scripts/a"; // guardrails-allow: unscanned-import',
+  ];
+  writeFileSync(join(dir, "src/lib/a.ts"), `${[...RED, ...GREEN].join("\n")}\n`);
+  const r = run(dir);
+  const lines = [...r.output.matchAll(/\[unscanned-import\] .+:(\d+)$/gm)].map((m) => Number(m[1]));
+  assert(r.exitCode === 1 && JSON.stringify(lines) === JSON.stringify(RED.map((_, i) => i + 1)), `import: the lines flagged are ${lines}, expected 1-${RED.length}`);
+  rmSync(dir, { recursive: true });
+}
+
 // Registreringen (Fable r5 E50, r6 E57): CI kjører bare `npm test`, så `scripts.test` må kjøre alle testene. Påstanden står
 // her også, fordi det er denne testen som fortsatt kjører når de to andre fjernes.
 const pakke = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8"));

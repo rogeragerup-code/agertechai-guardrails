@@ -18,25 +18,43 @@
  */
 
 import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
-import { join, relative, extname } from "node:path";
+import { dirname, join, relative, extname } from "node:path";
 
 const ROOT = process.argv[2] ? process.argv[2] : process.cwd();
 
-const CODE_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
-const SKIP_DIRS = new Set([
-  "node_modules", ".next", ".git", "dist", "build", "out",
-  "coverage", ".vercel", ".turbo",
+const CODE_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]);
+/**
+ * Every code file in the repo is read, except in these folders. They sit at the ROOT: `src/app/build/` and `src/app/docs/` are
+ * routes. The reason is what makes the exception true, and `unscanned-import` below holds it: code that is read may not import from
+ * here. A folder that isn't on the list is read, so code in a place nobody thought of is checked, not skipped.
+ *
+ * Until 2026-12-26 this was the other way round, a list of the folders to READ. In crm-agertechai the edge file, the Sentry configs and
+ * instrumentation.ts sit at the root, and the code rules never saw them.
+ */
+const NOT_SHIPPED = new Map([
+  ["scripts", "run by hand or in CI, never by a user"],
+  ["tests", "tests, with broken examples in strings"],
+  ["supabase/tests", "tests, with broken examples in strings"],
+  ["docs", "text"],
+  ["videos", "projects of their own, shipped as rendered files"],
+  ["dist", "build output"],
+  ["build", "build output"],
+  ["out", "build output"],
+  ["coverage", "build output"],
 ]);
+const fromRoot = (full) => relative(ROOT, full).replaceAll("\\", "/");
+/** The folder on the list that `path` (from the root) is in, if any. */
+const notShipped = (path) => [...NOT_SHIPPED.keys()].find((d) => path === d || path.startsWith(`${d}/`));
+/** Dependencies at any depth, the list, and tool folders at the root (.git, .next, .guardrails). `src/app/.well-known/` is a route. */
+const skipDir = (name, path) => name === "node_modules" || notShipped(path) !== undefined || (path === name && name.startsWith("."));
 
 /** Recursively collect files under `dir` whose extension is in `exts`. */
 function walk(dir, exts, acc = []) {
   if (!existsSync(dir)) return acc;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith(".") && entry.isDirectory() && entry.name !== ".github") continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue;
-      walk(full, exts, acc);
+      if (!skipDir(entry.name, fromRoot(full))) walk(full, exts, acc);
     } else if (exts.has(extname(entry.name))) {
       acc.push(full);
     }
@@ -62,18 +80,9 @@ function suppressed(lines, idx, ruleId) {
 }
 
 // ---------------------------------------------------------------------------
-// Code rules — scan every directory that can reach production: both Next.js
-// conventions (src/, app/, pages/), shared code (lib/, components/, server/),
-// and Supabase edge functions (a prime service-role-key location). Plus
-// next.config.* at the root — that's where Next.js CORS headers usually live.
+// Code rules — every code file that can reach production (NOT_SHIPPED above).
 // ---------------------------------------------------------------------------
-const codeDirs = ["src", "app", "pages", "lib", "components", "server", join("supabase", "functions")]
-  .map((d) => join(ROOT, d))
-  .filter(existsSync);
-const rootConfigs = ["next.config.js", "next.config.mjs", "next.config.ts"]
-  .map((p) => join(ROOT, p))
-  .filter(existsSync);
-const codeFiles = [...codeDirs.flatMap((d) => walk(d, CODE_EXT)), ...rootConfigs];
+const codeFiles = walk(ROOT, CODE_EXT);
 
 // Leading wildcard, bare (`'*'`) or embedded-resource form (`'*, relation(*)'`).
 const SELECT_STAR = /\.select\(\s*(['"`])\s*\*\s*(?:,|\1)/;
@@ -88,6 +97,7 @@ const STRONG_REDIRECT = /\/\^\\\/\(\?!\\\/\)\[\^\\\\\]\*\$\//; // /^\/(?!\/)[^\\
 // or a known secret identifier. High-signal patterns only (env vars ending
 // KEY/SECRET/TOKEN/PASSWORD, or compound secret var names) so prose like
 // console.log("token refreshed") does NOT trip it.
+const IMPORT = /(?:\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*(['"`])([^'"`]+)\1/g;
 const CONSOLE_CALL = /console\.(?:log|error|warn|info|debug|trace)\s*\(/;
 const SECRET_IDENT =
   /process\.env\.[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CRED)[A-Z0-9_]*|\b(?:service[_-]?role[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)\b/i;
@@ -136,6 +146,15 @@ for (const file of codeFiles) {
     // Rule 8 — secret in logs: never log API keys, tokens, or service-role keys.
     if (CONSOLE_CALL.test(line) && SECRET_IDENT.test(line) && !suppressed(lines, i, "secret-in-log")) {
       flag("secret-in-log", file, n, "console.* logging a secret (env key/token/service-role) — logs leak into transcripts and aggregators; redact or remove.");
+    }
+
+    // The exception for NOT_SHIPPED holds only while shipped code doesn't import from there. `@/` is the root or src/.
+    for (const [, , to] of line.matchAll(IMPORT)) {
+      const targets = to.startsWith(".") ? [fromRoot(join(dirname(file), to))] : to.startsWith("@/") ? [to.slice(2), `src/${to.slice(2)}`] : [];
+      const folder = targets.map(notShipped).find((d) => d !== undefined);
+      if (folder !== undefined && !suppressed(lines, i, "unscanned-import")) {
+        flag("unscanned-import", file, n, `imports from ${folder}/, which is not scanned (${NOT_SHIPPED.get(folder)}) — code that ships must sit where it is checked. Move it out of ${folder}/.`);
+      }
     }
   }
 }
@@ -554,15 +573,7 @@ if (existsSync(pkgPath)) {
 //      "beforeSend appears somewhere in this file" is a different claim from
 //      "this init call passes it", and only the second one is the property.
 // ---------------------------------------------------------------------------
-const sentryConfigs = ["server", "edge", "client"]
-  .flatMap((k) => [`sentry.${k}.config.ts`, `sentry.${k}.config.js`, `sentry.${k}.config.mjs`])
-  .map((p) => join(ROOT, p))
-  .filter(existsSync);
-
-// codeFiles covers src/app/lib/etc, but Sentry's generated configs live at the
-// repo ROOT and are not in it — miss them and the rule reads clean on the very
-// files most likely to hold an init call.
-for (const file of [...new Set([...codeFiles, ...sentryConfigs])]) {
+for (const file of codeFiles) {
   const raw = readFileSync(file, "utf8");
   if (!raw.includes("Sentry.init(")) continue;
   if (/guardrails-allow:\s*sentry-scrub-disconnected\b/.test(raw)) continue;
