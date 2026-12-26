@@ -20,9 +20,7 @@ permissions:
   pull-requests: read   # issues/{n}/timeline answers 403 without it
 jobs:
   guardrails:
-    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@810e8ca2669acd6f32783c989529362a1d0a25e0 # guardrails#8
-    with:
-      ref: 810e8ca2669acd6f32783c989529362a1d0a25e0 # same SHA as `uses:`
+    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@af98acc3443eec1b4001a6449d269282bf580158 # guardrails#9
 ```
 
 That's it. Four things in it are deliberate:
@@ -30,9 +28,11 @@ That's it. Four things in it are deliberate:
 - **`push` only on the default branch.** `on: [push, pull_request]` runs everything twice for every push to a branch with an open PR. Measured 2026-08-27: the account ran out of Actions minutes and all CI stopped.
 - **`edited` in `pull_request.types`.** A base change is the `edited` event, and `pull_request` without `types` does not run on it. Without `edited` the base guard (below) never runs when the base changes, and the checks that ran against the old base stay green: remove it and nothing goes red. The cost: a change to the PR title or body also runs the job.
 - **`permissions: contents: read` and `pull-requests: read`.** Without the block the job gets the repo's default token permissions, which can change in the settings with no diff. The base guard reads the PR timeline, which answers 403 without `pull-requests: read`, and the guard is then red on every PR. The reusable workflow can narrow these, never widen them.
-- **Both references pinned to a SHA.** `v1` is a movable tag in a public repo. `ref:` must match `uses:`, because the reusable workflow fetches its own script again at that ref.
+- **Pinned to a SHA, in one place.** `v1` is a movable tag in a public repo. The workflow fetches its scripts from the same commit as itself (`job.workflow_sha`), so `uses:` is the whole pin, and Dependabot moves all of it. Up to #8 the caller also had to give the SHA as `ref:`, and the two drifted apart. Leave `ref:` out: it is red when it is another commit, and does nothing when it is the same.
 
-The SHA above is the last code commit in #8, the one that was reviewed and tested. **Pin it or a later one** to get the rules this page describes: `34a6f96` (#6) has the base guard, but its Advisor step is green when the API fails, and `v1` still points to `5dac219`, which has neither. Pin the commit you have reviewed. The reusable workflow checks out your repo, fetches the pinned guardrails script, and runs it. (`examples/caller-workflow.yml` is the same file ready to copy.)
+The SHA above is the last code commit in #9, the one that was reviewed and tested. **Pin it or a later one** to get the rules this page describes. An older commit in `uses:` without `ref:` runs the scripts at the tag `v1`, so a caller that goes back to one must put `ref:` back too. Pin the commit you have reviewed. The reusable workflow checks out your repo, fetches the guardrails scripts, and runs them. (`examples/caller-workflow.yml` is the same file ready to copy.)
+
+**Every step proves that it judged something.** Exit 0 only says that a script reported no error, so each of the three scripts writes `<name>_gronn=true` to `GITHUB_OUTPUT` as its last act (`bevis.mjs`), and the step is red without it. For `guardrails.mjs` the proof needs every code file in both loops over code, and every migration in both loops over migrations. For the other two it is the name of the green outcome they came to. What it does not prove: that a rule is right, or that a file the scan never found (see Scope) was judged.
 
 ## Base guard — required checks must have run against today's base
 
@@ -48,7 +48,7 @@ The caller needs two lines for the guard, and both are in the snippet above: `ed
 
 Known limits: the window between a base change and the new check being queued has no measured upper bound. Two trials: a merge 3 s after the change went through, and a merge 4 s after was refused with the check queued. `strict` branch protection narrows it, but not when the new base is already in the head. A PR that was merged indirectly (its head already inside a merged train PR) is marked merged in the same second as the base change, with no merge call to stop. GitHub runs no `pull_request` workflow while the PR has a merge conflict, so a base change to a branch it conflicts with starts no check, and resolving the conflict on the base alone starts none either (read in the GitHub docs, not tried). Before a merge, read the guard line in a run on the PR itself that started after its last base change. The guard reads only the activity the API returns; if that history is incomplete, it judges what it gets. The required check belongs to the commit, not to the PR: two open PRs with the same head SHA share it, and the merge box follows the latest run. Measured in a test repo (2026-12-20): PR B was red after its base change and became mergeable when a title edit on PR A (same SHA, base `main`) gave a green run; B's next run blocked both again. Across the 12 repos, 8 groups of PRs created since 2026-08-01 shared a head SHA, and only one group had two of them open at the same time (4 minutes). The tests that lock the guard run through `npm test` in `selftest.yml`, so a change to `selftest.yml` or to `scripts.test` in `package.json` is read line by line in review: a test cannot catch its own removal.
 
-`basevakt.mjs` is only the entry: it imports `kjor()` from `basevakt-lib.mjs`, calls it and sets the exit code, with no condition. The rule lives in `basevakt-lib.mjs`, which the tests import. The reusable workflow checks out the whole guardrails repo at the pinned ref into `.guardrails/`, so both files are there.
+`basevakt.mjs` is only the entry: it imports `kjor()` from `basevakt-lib.mjs`, calls it and sets the exit code, with no condition. The rule lives in `basevakt-lib.mjs`, which the tests import. The reusable workflow checks out the whole guardrails repo, at the commit in `uses:`, into `.guardrails/`, so both files are there.
 
 ## Run it locally
 
@@ -76,6 +76,7 @@ Each rule maps 1:1 to a real breach class (see the engineering reference for sou
 | `duplicate-edge-entry` | Both a `middleware.*` **and** a `proxy.*` entrypoint exist | Next resolves one and silently ignores the other — this shipped a prod 404 on every unprefixed route |
 | `secret-in-log` | `console.*` logging an env secret or a known secret identifier | Secrets leaking into logs / aggregators |
 | `unscanned-import` | a string in code that is read that points to a folder that isn't (see Scope) | Production code sitting where no rule looks |
+| `no-code-files` | a repo where the code rules find no file to read | A green check that judged nothing |
 | `sentry-scrub-disconnected` | `Sentry.init()` that passes no `beforeSend` | A credential scrubber can be correct, well-tested and **wired to nothing** — measured: deleting `beforeSend` left its own 12-gate suite at 12/12, plus tsc, eslint and guardrails all clean. Sentry events are logs, and an unwired scrubber redacts nothing |
 | `test-suite-unregistered` | A `supabase/tests/*_test.sql` suite that is named neither in `run.mjs` nor in a `supabase/tests/MANIFEST` file | A runner that GLOBS cannot notice a suite that was **deleted** — it finds N−1 files, passes them all, and exits 0. `files.length === 0` catches total disappearance; nothing catches gradual. Measured 2026-08-30: four repos with suites, four carrying the hole |
 | *(warning)* | `@sentry/nextjs` installed, app router present, but no `app/global-error.*` | Root render crashes reported nowhere |
@@ -84,9 +85,9 @@ Scope note for `test-suite-unregistered`: it checks ONE direction — every suit
 
 Scope note for `sentry-scrub-disconnected`: it matches by paren depth inside the `Sentry.init(...)` call, not per file ("beforeSend appears somewhere here" is a different claim from "this call passes it"), and strips comments first — a commented-out `beforeSend` line INSIDE the call is the realistic false-green, and the self-test fails if that stripping is removed. Repos without Sentry never trigger it.
 
-Scope: code rules read **every code file in the repo** (`.ts .tsx .js .jsx .mjs .cjs .mts .cts`), also at the root and in folders this page has never heard of. The exceptions sit at the root and are listed with a reason in `NOT_SHIPPED`: `scripts/`, `tests/`, `supabase/tests/`, `docs/`, `videos/` and build output (`dist/`, `build/`, `out/`, `coverage/`), plus `node_modules` at any depth and, at the root, folders whose name starts with a dot. The same names further down are read: `src/app/build/` is a route. A linked folder is read. A repo with no code file to read is red. Measured 2026-12-26 at the six callers on `main`: 7 more files in agertechai-web and crm-agertechai, 3 in HR-Kompis, 2 in Raad-Kompis and ARP-Kompis, and no new finding from the rules they already had.
+Scope: code rules read **every code file in the repo** (`.ts .tsx .js .jsx .mjs .cjs .mts .cts`), also at the root and in folders this page has never heard of. The exceptions sit at the root and are listed with a reason in `NOT_SHIPPED`: `scripts/`, `tests/`, `supabase/tests/`, `docs/`, `videos/` and build output (`dist/`, `build/`, `out/`, `coverage/`), plus `node_modules` at any depth and, at the root, folders whose name starts with a dot. The same names further down are read: `src/app/build/` is a route. A link to a folder is read where the link is. A dead link, and a link to a folder it sits in, make the script fail, and that is red. A relative link out of the repo is dead in CI. A repo with no code file to read is red. Measured 2026-12-26 at the six callers on `main`: 7 more files in agertechai-web and crm-agertechai, 3 in HR-Kompis, 2 in Raad-Kompis and ARP-Kompis, and none in agertechai-next-starter. The rules they already had gave no new finding. `unscanned-import` gave two, both in agertechai-web, on two lines in `playwright.config.ts`, which doesn't ship.
 
-`unscanned-import` holds the exceptions: a string that starts with `./`, `../` or `@/` and ends up in one of those folders is a finding, whatever the code does with it. A file that is read but doesn't ship, such as a test config at the root, marks the line. What the scan does **not** see: an alias other than `@/` or a bare path through `baseUrl`; a path put together from parts; a build step that copies or generates code; code in a file with another extension (`.mdx`, `.html`, `.vue`); a dot folder at the root that shipped code imports from; and `secret-in-log` in `scripts/`, whose output ends up in CI logs. The RLS and grant rules read `supabase/migrations/` only and say nothing when it is missing.
+`unscanned-import` holds the exceptions: a string that starts with `./`, `../` or `@/` and ends up in one of those folders is a finding, whatever the code does with it, also in a comment. A file that is read but doesn't ship, such as a test config at the root, marks the line. What the scan does **not** see: an alias other than `@/` or a bare path through `baseUrl`; a path put together from parts; a build step that copies or generates code; code in a file with another extension (`.mdx`, `.html`, `.vue`); a dot folder at the root that shipped code imports from; and `secret-in-log` in `scripts/`, whose output ends up in CI logs. The RLS and grant rules read `supabase/migrations/` only and say nothing when it is missing.
 
 The RLS rule aggregates across all of `supabase/migrations/` (a table may be created in one migration and RLS-enabled in another); the CSP rule reads the edge entrypoint under either spelling — `proxy.ts`/`src/proxy.ts` (the Next 16 convention) **and** `middleware.ts`/`src/middleware.ts`. Checking only the old name is how a migrated repo drops silently out of this rule: the file is never found, `missing-csp` cannot fire, and CI reads green because it has stopped looking. A repo with **no** entrypoint at all gets a warning, not a failure — greenfield repos may not have one yet. A repo whose entrypoint sets no CSP but whose `next.config` does gets a **warning**, not a failure: per engineering reference §1.4, a static, no-auth marketing surface may deliberately keep a static CSP there, because a nonce forces per-request dynamic rendering and kills ISR/PPR. The checker cannot tell a marketing site from an authenticated product, so it names the situation instead of guessing. A wildcard-CORS header in `vercel.json` is a warning, not a failure — `*` on public static assets (fonts, images) is legitimate and JSON has no room for a suppression marker. A repo with `@sentry/nextjs` but no `app/global-error.*` also gets a warning: a React **render** error escaping the root layout never fires `window.onerror` (the error boundary catches it first), so without that file those crashes are reported nowhere — but several repos already ship in that state, so gating on it would red their CI the moment `v1` moves.
 
@@ -110,9 +111,8 @@ permissions:
   pull-requests: read   # issues/{n}/timeline answers 403 without it
 jobs:
   guardrails:
-    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@810e8ca2669acd6f32783c989529362a1d0a25e0 # guardrails#8
+    uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@af98acc3443eec1b4001a6449d269282bf580158 # guardrails#9
     with:
-      ref: 810e8ca2669acd6f32783c989529362a1d0a25e0 # same SHA as `uses:`
       supabase_project_ref: your-project-ref      # not a secret
     secrets:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}   # repo secret
@@ -183,21 +183,14 @@ Use sparingly. Every suppression is a place a human took responsibility for the 
 
 Callers pin a commit SHA, not a tag (see *Adoption*). When a rule tightens:
 
-1. Land the change on `main`, keep `npm test` green (it runs `test/run.mjs`, `test/basevakt.mjs` and `test/db-advisor.mjs`).
-2. Move each caller's pin, `uses:` and `ref:` in the same commit, after reading the diff from that caller's old pin. Dependabot moves only `uses:`.
+1. Land the change on `main` with a merge commit, so the commit callers pin is on `main`. Keep `npm test` green (it runs `test/run.mjs`, `test/basevakt.mjs`, `test/db-advisor.mjs` and `test/bevis.mjs`).
+2. Move each caller's pin, the SHA in `uses:`, after reading the diff from that caller's old pin. A Dependabot PR moves it too, and is green without anyone having read the diff, unless the caller locks the SHA in a check of its own (agertechai-web and HR-Kompis do).
 
-Moving `v1` (`git tag -f v1 && git push -f origin v1`) changes no caller that pins a SHA; it only reaches a caller still on `@v1`.
+Moving `v1` (`git tag -f v1 && git push -f origin v1`) changes no caller that pins a SHA from #9 on. It reaches a caller on `@v1`, and one that pins an older commit without `ref:`.
 
-The self-test (`test/run.mjs`) runs a deliberately-insecure fixture and asserts every rule fires the number of times the fixture expects and that a correctly-secured table is **not** flagged. All three files run in CI on every pull request and on a push to `main`.
+The self-test (`test/run.mjs`) runs guardrails on 16 fixtures and compares the whole answer: exactly which rules fire, how many times, and how many files a green one read. All four files run in CI on every pull request and on a push to `main`, and the step in `selftest.yml` needs the proof from each of them. Run locally, `npm test` goes by the exit codes alone.
 
-## Why these twelve
-
-<!-- ⚠ Dette tallet var «eight» da regelen under ble lagt til 2026-08-30, og
-     tabellen hadde da alt TI rader — overskriften hadde drevet i to runder uten
-     at noen talte. Jeg inkrementerte den først til «nine», som gjorde den
-     annerledes gal. Teller du reglene: tolv failende regler i tabellen over
-     (talt 2026-09-29 da missing-grant kom til). Warnings, som ikke feller
-     bygget, telles bevisst ikke her — det tallet sto feil sist. -->
+## Why these rules
 
 They are the rules a linter passes straight through — authorization, policy, and data-exposure correctness, not style. Spend human review here; let CI hold the floor.
 
@@ -211,7 +204,7 @@ This is a **reflex layer** — line-based regexes that catch the naive form of e
 - **`missing-grant` checks service_role, not every role.** It demands a grant to `service_role` because that is the default four repos silently relied on — and for a TABLE the grant must let service_role WRITE (`all`/`insert`/`update`/`delete`; select-only and column-level grants are flagged, because server writes 42501 otherwise). It cannot know whether `authenticated` or `anon` also need one — that is still a review question. `create or replace` of a function/view an EARLIER migration created is skipped (Postgres keeps the ACL) unless a `drop` sits between them (ordered by file AND offset, since HR drops and re-creates inside one file) or the SAME file drops the name anywhere — that is the fleet's signature-change pattern (HR 000089: new signature first, old one dropped after), and the new signature is a new object with no ACL. Gaps: the match is by NAME, so an overload added WITHOUT dropping the old one (`f(text)` beside an existing `f(uuid)`) is still treated as a replace; a `grant … on all tables in schema public` placed BEFORE the `create` in the same file still counts; DDL built dynamically via `execute` and SQL outside `supabase/migrations/` (e.g. a `docs/*.sql` pasted into the prod SQL editor) are not seen; and `alter default privileges … to service_role` only counts when dated **≥ 2026-10-30**, because Supabase's own revoke on that day undoes every earlier one — including the copy every pg_dump baseline carries. The first draft counted those, which made the rule inert in every repo with a baseline: the fleet preflight read "0 findings, identical" and measured nothing, and only a probe migration that should have been flagged exposed it. Positive control since then: a probe migration in each of the 7 repos with migrations is flagged. Also pre-existing and unrelated: `missing-rls` strips `--` comments but not `/* … */` blocks, so a block-commented `create table` still counts there.
 - **`test-suite-unregistered` proves registration, not enforcement.** It sees that a name is listed; it cannot see whether the runner actually compares the list against the directory, or in which direction. A repo could list every suite in a dead constant and pass. The runtime half is the local runner's job — and neither half survives the whole workflow file being deleted, which no guard can prevent (a guard cannot guarantee its own invocation).
 - **`secret-in-log` needs the call and the secret on one line**, and `console.log(JSON.stringify(process.env))` — the worst case — carries no secret identifier to match.
-- **Supply chain: the `v1` tag is mutable.** Callers pin both `uses:` and `ref:` to a commit SHA (see *Adoption*), so moving the tag changes nothing in them. A caller on `@v1`, or one that leaves `ref:` at its default `v1`, runs whatever the tag points to, and the reusable workflow hands `SUPABASE_ACCESS_TOKEN` to the fetched `db-advisor.mjs`: anyone who can push this repo's tags then runs code in that caller's CI with the secret in the environment. A pinned caller runs whatever its pin contains, so read the diff from the old pin before moving it.
+- **Supply chain: the `v1` tag is mutable.** Callers pin `uses:` to a commit SHA (see *Adoption*), and the scripts come from that same commit, so moving the tag changes nothing in them. A caller on `@v1`, or one that pins a commit older than #9 without `ref:`, runs whatever the tag points to, and the reusable workflow hands `SUPABASE_ACCESS_TOKEN` to the fetched `db-advisor.mjs`: anyone who can push this repo's tags then runs code in that caller's CI with the secret in the environment. A pinned caller runs whatever its pin contains, so read the diff from the old pin before moving it.
 
 ### Decision record: no rule for swallowed failure signals (2026-08-21)
 
