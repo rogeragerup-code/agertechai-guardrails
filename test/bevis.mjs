@@ -4,7 +4,9 @@
  *
  * B1 er `bevist` alene: hva som skrives, og hva som kastes. B2 er de ekte stegtekstene fra check.yml og selftest.yml i `bash -e`, slik
  * runneren kjører dem, med et verktøy som bare gjør det cella sier. B3 er de ekte stegene med de ekte skriptene, uendret og med exit 0
- * som første handling. B4 er at et barn ikke skriver i forelderens fil. B2 og B3 trenger bash og kjøres ikke på Windows.
+ * som første handling, og hvert løp over filer i guardrails.mjs uten én fil. B4 er at et barn ikke skriver i forelderens fil. B5 er steget
+ * som krever at skriptene er fra samme commit som workflowen. B2, B3 og B5 trenger bash og kjøres ikke på Windows. Hver rød celle krever
+ * teksten som sier hvorfor, så en celle som er rød av noe annet, faller.
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -33,34 +35,38 @@ function kjor(program, args, { cwd = tmp, env = {} } = {}) {
     return { kode: 0, ut, fil: readFileSync(fil, "utf8") };
   } catch (e) {
     if (typeof e.status !== "number") throw e;
-    return { kode: e.status, ut: (e.stdout ?? "") + (e.stderr ?? ""), fil: readFileSync(fil, "utf8") };
+    // Node skriver CRLF for et unntak på Windows.
+    return { kode: e.status, ut: ((e.stdout ?? "") + (e.stderr ?? "")).replaceAll("\r\n", "\n"), fil: readFileSync(fil, "utf8") };
   }
 }
 const node = (kode, valg) => kjor(process.execPath, ["--input-type=module", "-e", kode], valg);
 
 // ── B1: `bevist` alene ─────────────────────────────────────────────────────────
 const HENT = `import { bevist } from ${JSON.stringify(pathToFileURL(join(ROT, "bevis.mjs")).href)};\n`;
-for (const [navn, kode, ventet] of [
-  ["to navn, ventet to", 'bevist("a_1", ["x", "y"], 2);', "a_1_gronn=true\n"],
-  ["null dømt, ventet null", 'bevist("a", [], 0);', null],
-  ["en færre enn ventet", 'bevist("a", ["x"], 2);', null],
-  ["en flere enn ventet", 'bevist("a", ["x", "y"], 1);', null],
-  ["det samme navnet to ganger", 'bevist("a", ["x", "x"], 2);', null],
-  ["et tomt navn", 'bevist("a", [""], 1);', null],
-  ["et hull i lista", 'bevist("a", ["x", , "y"], 3);', null],
-  ["et tall i stedet for en liste", 'bevist("a", 2, 2);', null],
-  ["en tekst i stedet for en liste", 'bevist("a", "xy", 2);', null],
-  ["ventet er undefined", 'bevist("a", ["x"]);', null],
-  ["ventet er en tekst", 'bevist("a", ["x"], "1");', null],
-  ["et navn med linjeskift", 'bevist("a\\nb", ["x"], 1);', null],
-  ["exit-koden er alt 1", 'process.exitCode = 1; bevist("a", ["x"], 1);', null],
+const IKKE_LISTE = "proof a: what is judged green is not a list of names";
+for (const [navn, kode, grunn] of [
+  ["null dømt, ventet null", 'bevist("a", [], 0);', "proof a: 0 judged green, expected 0"],
+  ["en færre enn ventet", 'bevist("a", ["x"], 2);', "proof a: 1 judged green, expected 2"],
+  ["en flere enn ventet", 'bevist("a", ["x", "y"], 1);', "proof a: 2 judged green, expected 1"],
+  ["det samme navnet to ganger", 'bevist("a", ["x", "x"], 2);', "proof a: judged green more than once: x"],
+  ["et tomt navn", 'bevist("a", [""], 1);', IKKE_LISTE],
+  ["et hull i lista", 'bevist("a", ["x", , "y"], 3);', IKKE_LISTE],
+  ["et navn som mangler", 'bevist("a", [undefined], 1);', IKKE_LISTE],
+  ["et tall i stedet for en liste", 'bevist("a", 2, 2);', IKKE_LISTE],
+  ["en tekst i stedet for en liste", 'bevist("a", "xy", 2);', IKKE_LISTE],
+  ["ventet er undefined", 'bevist("a", ["x"]);', "proof a: 1 judged green, expected undefined"],
+  ["ventet er en tekst", 'bevist("a", ["x"], "1");', "proof a: 1 judged green, expected 1"],
+  ["et navn med linjeskift", 'bevist("a\\nb", ["x"], 1);', "proof: the name is not a-z, 0-9 and _"],
+  ["exit-koden er alt 1", 'process.exitCode = 1; bevist("a", ["x"], 1);', "proof a: the exit code is already 1"],
 ]) {
   const r = node(HENT + kode);
-  celle(`B1 ${navn}`, ventet === null ? r.kode === 1 && r.fil === "" : r.kode === 0 && r.fil === ventet, `exit ${r.kode}, fila ${JSON.stringify(r.fil)}: ${r.ut}`);
+  celle(`B1 ${navn}`, r.kode === 1 && r.fil === "" && r.ut.includes(`Error: ${grunn}\n`), `exit ${r.kode}, fila ${JSON.stringify(r.fil)}: ${r.ut}`);
 }
 {
+  const gront = node(`${HENT}bevist("a_1", ["x", "y"], 2);`);
+  celle("B1 to navn, ventet to", gront.kode === 0 && gront.fil === "a_1_gronn=true\n", `exit ${gront.kode}, fila ${JSON.stringify(gront.fil)}: ${gront.ut}`);
   const to = node(`${HENT}bevist("a", ["x"], 1);\nbevist("b", ["x"], 1);`);
-  celle("B1 et bevis til i samme prosess", to.kode === 1 && to.fil === "a_gronn=true\n", `exit ${to.kode}, fila ${JSON.stringify(to.fil)}`);
+  celle("B1 et bevis til i samme prosess", to.kode === 1 && to.fil === "a_gronn=true\n" && to.ut.includes("Error: proof b: this process has already given one\n"), `exit ${to.kode}, fila ${JSON.stringify(to.fil)}: ${to.ut}`);
   const uten = node(`${HENT}bevist("a", ["x"], 1);`, { env: { GITHUB_OUTPUT: join(tmp, "mangler", "output") } });
   celle("B1 fila kan ikke skrives", uten.kode === 1 && uten.ut.includes("ENOENT"), `exit ${uten.kode}: ${uten.ut}`);
 }
@@ -74,7 +80,7 @@ for (const [navn, kode, ventet] of [
   celle("B4 KONTROLL: uten den skriver barnet", uten.kode === 0 && uten.fil === "guardrails_gronn=true\n", `exit ${uten.kode}, fila ${JSON.stringify(uten.fil)}: ${uten.ut}`);
 }
 
-// ── B2 og B3: stegene ──────────────────────────────────────────────────────────
+// ── B2, B3 og B5: stegene ──────────────────────────────────────────────────────────
 const WINDOWS = process.platform === "win32";
 if (!WINDOWS) {
   /** Teksten under `run: |` i steget med dette navnet. Hele fila er låst i test/basevakt.mjs (T6), så formen er kjent. */
@@ -111,7 +117,7 @@ if (!WINDOWS) {
     const rod = medStub(tekst, `${skriv(bevis)}\nexit 3`);
     celle(`B2 ${navn}: beviset og så exit 3`, rod.kode === 3, `exit ${rod.kode}: ${rod.ut}`);
     const andre = medStub(tekst, skriv(bevis.map((n) => `x_${n}`)));
-    celle(`B2 ${navn}: beviset til noe annet`, andre.kode === 1, `exit ${andre.kode}: ${andre.ut}`);
+    celle(`B2 ${navn}: beviset til noe annet`, andre.kode === 1 && andre.ut.startsWith("::error::This check is not proven to have run: "), `exit ${andre.kode}: ${andre.ut}`);
     if (bevis.length > 1) {
       for (const n of bevis) {
         const uten = medStub(tekst, skriv(bevis.filter((x) => x !== n)));
@@ -143,27 +149,73 @@ if (!WINDOWS) {
     const tidlig = ekte();
     celle(`B3 ${skript}: exit 0 først`, tidlig.kode === 1 && tidlig.fil === "" && tidlig.ut.includes(`without writing ${bevis}_gronn=true`), `exit ${tidlig.kode}, fila ${JSON.stringify(tidlig.fil)}: ${tidlig.ut}`);
   }
-  // En fil reglene hopper over, og et repo uten kode: beviset krever hver fil i lista, og minst én.
+  // Hvert av de fire løpene over filer, med to kodefiler og to migrasjoner: en fil som ikke er med, og en utgang rett etter lesingen.
+  // Beviset krever hver fil i hvert løp, åtte navn.
   const kode = () => kjor("bash", ["-e", "-c", steg(STEG[1][0], STEG[1][1])], { cwd: kaller, env });
   kopier();
   const tekst = readFileSync(join(ROT, "guardrails.mjs"), "utf8");
   writeFileSync(join(kaller, "src", "b.ts"), "export {};\n");
-  for (const [navn, fra, til] of [
-    ["en fil hoppes over", "for (const file of codeFiles) {\n  const text", "for (const file of codeFiles.slice(1)) {\n  const text"],
-    ["exit 0 mellom to regler", "const MIDDLEWARE_NAMES = ", "process.exit(0);\nconst MIDDLEWARE_NAMES = "],
+  mkdirSync(join(kaller, "supabase", "migrations"), { recursive: true });
+  for (const n of ["a", "b"]) writeFileSync(join(kaller, "supabase", "migrations", `20261101_${n}.sql`), "select 1;\n");
+  const KODE = "for (const file of codeFiles) {\n", MIGR = "  for (const file of migrations) {\n", GRANT = "  migrations.forEach((file, idx) => {\n";
+  const LINJER = '  const text = readFileSync(file, "utf8");\n', SENTRY = '  const raw = readFileSync(file, "utf8");\n', SQL = '    const lines = readFileSync(file, "utf8").split(/\\r?\\n/);\n', RAW = '    const raw = readFileSync(file, "utf8");\n';
+  for (const [navn, fra, til, grunn] of [
+    ["linjene, én fil er ikke med", KODE + LINJER, KODE.replace("codeFiles", "codeFiles.slice(1)") + LINJER, "7 judged green, expected 8"],
+    ["linjene, ut etter lesingen", KODE + LINJER, `${KODE + LINJER}  continue;\n`, "6 judged green, expected 8"],
+    ["Sentry, én fil er ikke med", KODE + SENTRY, KODE.replace("codeFiles", "codeFiles.slice(1)") + SENTRY, "7 judged green, expected 8"],
+    ["Sentry, ut etter lesingen", KODE + SENTRY, `${KODE + SENTRY}  continue;\n`, "6 judged green, expected 8"],
+    ["RLS, én fil er ikke med", MIGR + SQL, MIGR.replace("migrations", "migrations.slice(1)") + SQL, "7 judged green, expected 8"],
+    ["RLS, ut etter lesingen", MIGR + SQL, `${MIGR + SQL}    continue;\n`, "6 judged green, expected 8"],
+    ["grant, én fil er ikke med", GRANT, GRANT.replace("migrations", "migrations.slice(1)"), "7 judged green, expected 8"],
+    ["grant, ut etter lesingen", RAW, `${RAW}    return;\n`, "6 judged green, expected 8"],
+    ["exit 0 mellom to regler", "const MIDDLEWARE_NAMES = ", "process.exit(0);\nconst MIDDLEWARE_NAMES = ", "without writing guardrails_gronn=true"],
   ]) {
     if (tekst.split(fra).length !== 2) throw new Error(`${navn}: teksten står ${tekst.split(fra).length - 1} ganger i guardrails.mjs`);
     writeFileSync(join(kaller, ".guardrails", "guardrails.mjs"), tekst.replace(fra, () => til));
     const r = kode();
-    celle(`B3 guardrails.mjs: ${navn}`, r.kode === 1 && r.fil === "", `exit ${r.kode}, fila ${JSON.stringify(r.fil)}: ${r.ut}`);
+    celle(`B3 guardrails.mjs: ${navn}`, r.kode === 1 && r.fil === "" && r.ut.includes(grunn), `exit ${r.kode}, fila ${JSON.stringify(r.fil)}: ${r.ut}`);
   }
   kopier();
+  const helt = kode();
+  celle("B3 guardrails.mjs: KONTROLL, to kodefiler og to migrasjoner", helt.kode === 0 && helt.fil === "guardrails_gronn=true\n", `exit ${helt.kode}, fila ${JSON.stringify(helt.fil)}: ${helt.ut}`);
   writeFileSync(join(kaller, "src", "b.ts"), "db.from('t').select('*');\n");
   const funn = kode();
   celle("B3 guardrails.mjs: et funn", funn.kode === 1 && funn.fil === "" && funn.ut.includes("[select-star]"), `exit ${funn.kode}, fila ${JSON.stringify(funn.fil)}: ${funn.ut}`);
   rmSync(join(kaller, "src"), { recursive: true });
   const tomt = kode();
   celle("B3 guardrails.mjs: et repo uten kode", tomt.kode === 1 && tomt.fil === "" && tomt.ut.includes("[no-code-files]"), `exit ${tomt.kode}, fila ${JSON.stringify(tomt.fil)}: ${tomt.ut}`);
+
+  // B5: `.guardrails` er et ekte git-tre med én commit, og SHA og REF er det kalleren og GitHub gir.
+  const git = (...args) => kjor("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: join(kaller, ".guardrails"), env: { HOME: tmp } });
+  for (const args of [["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"]]) {
+    const r = git(...args);
+    if (r.kode !== 0) throw new Error(`git ${args[0]}: ${r.ut}`);
+  }
+  const sha = git("rev-parse", "HEAD").ut.trim();
+  const samme = steg("check.yml", "The scripts are from the same commit as this workflow");
+  const [IKKE_SHA, REF, HENTET] = ["::error::job.workflow_sha is not a commit SHA", "::error::ref: in the caller's guardrails.yml is not the commit in uses:", "::error::The scripts in .guardrails are not from the commit in uses:"];
+  const annen = sha.replace(/^./, (c) => (c === "0" ? "1" : "0"));
+  for (const [navn, SHA, ref, grunn] of [
+    ["uten ref", sha, "", null],
+    ["ref er den samme", sha, sha, null],
+    ["ref er ikke satt", sha, undefined, null],
+    ["tom SHA", "", "", IKKE_SHA],
+    ["en tag", "v1", "", IKKE_SHA],
+    ["39 tegn", sha.slice(1), "", IKKE_SHA],
+    ["41 tegn", `${sha}0`, "", IKKE_SHA],
+    ["store bokstaver", `A${sha.slice(1)}`, "", IKKE_SHA],
+    ["linjeskift foran", `\n${sha}`, "", IKKE_SHA],
+    ["linjeskift bak", `${sha}\n`, "", IKKE_SHA],
+    ["ref er en annen SHA", sha, annen, REF],
+    ["ref er en tag", sha, "v1", REF],
+    ["ref er en kort SHA", sha, sha.slice(0, 7), REF],
+    ["ref er et mellomrom", sha, " ", REF],
+    ["en annen commit er hentet", annen, "", HENTET],
+    ["en annen commit er hentet, og ref er lik", annen, annen, HENTET],
+  ]) {
+    const r = kjor("bash", ["-e", "-c", samme], { cwd: kaller, env: { PATH: "/usr/bin:/bin", SHA, ...(ref === undefined ? {} : { REF: ref }) } });
+    celle(`B5 ${navn}`, grunn === null ? r.kode === 0 && r.ut === "" : r.kode === 1 && r.ut.startsWith(grunn), `exit ${r.kode}: ${r.ut}`);
+  }
 }
 
 rmSync(tmp, { recursive: true }); // bare mappa denne testen laget med mkdtemp, uten koblinger
@@ -172,5 +224,5 @@ if (feil.length) {
   for (const f of feil) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log(`✓ bevis-selvtesten bestått: ${gronne.length} celler${WINDOWS ? " (B2 og B3 trenger bash og kjøres i CI)" : ""}.`);
-bevist("test_bevis", gronne, WINDOWS ? 17 : 47);
+console.log(`✓ bevis-selvtesten bestått: ${gronne.length} celler${WINDOWS ? " (B2, B3 og B5 trenger bash og kjøres i CI)" : ""}.`);
+bevist("test_bevis", gronne, WINDOWS ? 18 : 72);

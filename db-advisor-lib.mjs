@@ -181,7 +181,10 @@ function red(message) {
   return { kode: 1, linjer: [`::error title=Supabase DB advisor::${message}`, `[db-advisor] ✗ ${message}`] };
 }
 
-/** The whole check. env, rot (the calling repo's root), hent (fetch) and vent (the pause) are replaced in the tests. */
+/**
+ * The whole check. env, rot (the calling repo's root), hent (fetch) and vent (the pause) are replaced in the tests. `dom` is the name of
+ * the green outcome, and the entry proves it: `kode: 0` without a name is red (bevis.mjs).
+ */
 export async function kjor({
   env = process.env,
   rot = ".",
@@ -193,18 +196,18 @@ export async function kjor({
 
   if (!ref) {
     if (!usesSupabase(rot)) {
-      return { kode: 0, linjer: ["[db-advisor] skipped — no Supabase usage detected (no @supabase/* dependency or supabase/ directory)."] };
+      return { kode: 0, dom: "no Supabase", linjer: ["[db-advisor] skipped — no Supabase usage detected (no @supabase/* dependency or supabase/ directory)."] };
     }
     const missing = ["the `supabase_project_ref` input in guardrails.yml"];
     if (!token) missing.push("the `SUPABASE_ACCESS_TOKEN` repo secret");
     const msg =
       `This repo uses Supabase but the DB Security Advisor gate isn't fully wired — missing ${missing.join(" + ")}. ` +
       `Wire it so schema regressions are caught in CI (engineering reference §1.6 / CLAUDE.md rule 22). Reminder only — not blocking.`;
-    return { kode: 0, linjer: [`::warning title=Supabase DB advisor gate not wired::${msg}`, `[db-advisor] ⚠ ${msg}`] };
+    return { kode: 0, dom: "not wired", linjer: [`::warning title=Supabase DB advisor gate not wired::${msg}`, `[db-advisor] ⚠ ${msg}`] };
   }
   if (!token) {
     if (env.GITHUB_ACTOR === "dependabot[bot]") {
-      return { kode: 0, linjer: ["[db-advisor] skipped — Dependabot started this run, and GitHub gives it no repo secrets."] };
+      return { kode: 0, dom: "Dependabot", linjer: ["[db-advisor] skipped — Dependabot started this run, and GitHub gives it no repo secrets."] };
     }
     return red(
       "SUPABASE_ACCESS_TOKEN is empty, so the database was not checked, and this check is red (fail closed). " +
@@ -263,5 +266,5 @@ export async function kjor({
     return { kode: 1, linjer };
   }
   linjer.push("", "[db-advisor] OK — no blocking security advisor findings.");
-  return { kode: 0, linjer };
+  return { kode: 0, dom: "judged", linjer };
 }

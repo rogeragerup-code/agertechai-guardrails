@@ -1,20 +1,19 @@
-# Reusable guardrails check — other repos call this with one line:
+# Reusable guardrails check — other repos call this with one line, pinned to a commit SHA (README, Adoption):
 #
 #   jobs:
 #     guardrails:
-#       uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@v1
+#       uses: rogeragerup-code/agertechai-guardrails/.github/workflows/check.yml@<commit SHA>
 #
-# It checks out the CALLING repo, fetches the pinned guardrails script, and runs it.
+# It checks out the CALLING repo, fetches the guardrails scripts from the same commit as this file, and runs them.
 name: guardrails
 
 on:
   workflow_call:
     inputs:
       ref:
-        description: "guardrails version tag to run (defaults to v1)"
+        description: "Not needed: the scripts are always fetched from the commit in `uses:`. If it is set, it must be that same commit, and the check is red otherwise."
         required: false
         type: string
-        default: v1
       supabase_project_ref:
         description: "Supabase project ref — set it (plus the SUPABASE_ACCESS_TOKEN secret) to enable the database Security Advisor check. Leave empty to skip."
         required: false
@@ -51,13 +50,26 @@ jobs:
         with:
           persist-credentials: false
 
+      # Skriptene hentes fra commiten kalleren har i `uses:` (job.workflow_sha: «The commit SHA of the workflow file that defines the
+      # current job», GitHub Docs, lest 26.12.2026). Til da sto SHA-en to ganger hos kalleren, og Dependabot flytter bare den ene.
       - name: Fetch guardrails script
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           repository: rogeragerup-code/agertechai-guardrails
-          ref: ${{ inputs.ref }}
+          ref: ${{ job.workflow_sha }}
           path: .guardrails
           persist-credentials: false
+
+      # Etter hentingen: det som ligger der, ikke det checkout ble bedt om. En tom verdi ville gitt main. `inputs.ref` er tekst fra
+      # kalleren og kommer derfor inn gjennom `env`. Cellene står i test/bevis.mjs (B5).
+      - name: The scripts are from the same commit as this workflow
+        env:
+          SHA: ${{ job.workflow_sha }}
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::job.workflow_sha is not a commit SHA, so it is not known which scripts this check runs."; exit 1; }
+          [ -z "$REF" ] || [ "$REF" = "$SHA" ] || { echo "::error::ref: in the caller's guardrails.yml is not the commit in uses:. Remove ref:, the scripts are always fetched from the commit in uses:."; exit 1; }
+          [ "$(git -C .guardrails rev-parse HEAD)" = "$SHA" ] || { echo "::error::The scripts in .guardrails are not from the commit in uses:."; exit 1; }
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -71,8 +83,7 @@ jobs:
       # ikke til .git/config (persist-credentials: false). Hele fila er låst tekst i test/basevakt.mjs (T6, Fable r5 E50).
       #
       # Hvert av de tre stegene er ett kall og så linja som krever beviset kallet skrev som siste handling (bevis.mjs). Exit 0 alene
-      # er ikke nok: et skript som går ut før det har dømt noe, er rødt. Med `uses:` på en ny SHA og `ref:` på en eldre er stegene
-      # røde, fordi de gamle skriptene ikke skriver det. De to flyttes sammen.
+      # er ikke nok: et skript som går ut før det har dømt noe, er rødt.
       - name: Basevakt (påkrevde sjekker mot dagens base)
         env:
           GITHUB_TOKEN: ${{ github.token }}

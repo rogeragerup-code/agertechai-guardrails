@@ -14,7 +14,7 @@
  * `redirect: "error"`. T4-rader hver rad på 1–5 fulle sider, og T4-rekker alle rekker av `last` mot en fasit for E233. T5
  * CLI-en som barneprosess, også mot et falskt API (test/falsk-fetch.mjs), i kallerens layout under `.guardrails` og gjennom en
  * lenket sti. T6 check.yml og T6-selftest selftest.yml og `scripts.test` er låst tekst (E50), T6-inngang inngangsfilene (E68),
- * og T6-kode at bare nøyaktig 0 er grønt fra dem (E235).
+ * og T6-kode at bare nøyaktig 0 med et navn på utfallet er grønt fra dem (E235).
  *
  * Testen holder sine egne konstanter (Fable r5, T1): API-adressen og den faste teksten står her, ikke importert fra vakten.
  */
@@ -311,8 +311,13 @@ async function kjorMed({ navn = "pull_request", hend = hendelse("synchronize"), 
       return typeof hend === "string" ? hend : JSON.stringify(hend);
     });
   const ut = await kjor({ env: full, les, hent });
+  // Hvert grønne utfall har sitt navn, og et rødt har ikke noe: inngangen beviser navnet.
+  const ventet = ut.kode !== 0 ? undefined : navn === "push" ? "push" : "dømt";
+  sjekk("T4-dom", ut.dom === ventet, `exit ${ut.kode} har navnet ${JSON.stringify(ut.dom)}, ventet ${JSON.stringify(ventet)}`);
+  if (ut.dom !== undefined) domNavn.add(ut.dom);
   return { ...ut, kall };
 }
+const domNavn = new Set();
 
 function standard({ pull, aktivitet = [aktRad(H, T_PUSH)], tidslinje = [{ event: "base_ref_changed", created_at: T_FOR }], nr = 1, gren = GREN } = {}) {
   const p = pull ?? { number: nr, head: { sha: H, ref: gren, repo: { id: REPO_ID } }, base: { repo: { id: REPO_ID } } };
@@ -654,6 +659,7 @@ for (const [id, { form, sider: antall, ...oppsett }, kode, grunn, fast] of TILFE
   tall["T4-rekker"] = `${n} rekker, ${gronne} grønne`;
 }
 // F11 (E69): antallet tilfeller og kall i T4 er literaler. De fire utenfor TILFELLER er de tre unntakene og T4-nummer.
+sjekk("T4-dom", domNavn.size === 2, `navnene på de grønne utfallene er ${[...domNavn].join(", ")}, ventet to`);
 sjekk("T4-antall", TILFELLER.length === 123 && kallTotalt === 447, `${TILFELLER.length} tilfeller og ${kallTotalt} kall, ventet 123 og 447 (F11)`);
 tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
 
@@ -756,10 +762,9 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
     "  workflow_call:",
     "    inputs:",
     "      ref:",
-    "        description: \"guardrails version tag to run (defaults to v1)\"",
+    "        description: \"Not needed: the scripts are always fetched from the commit in `uses:`. If it is set, it must be that same commit, and the check is red otherwise.\"",
     "        required: false",
     "        type: string",
-    "        default: v1",
     "      supabase_project_ref:",
     "        description: \"Supabase project ref — set it (plus the SUPABASE_ACCESS_TOKEN secret) to enable the database Security Advisor check. Leave empty to skip.\"",
     "        required: false",
@@ -785,9 +790,17 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
     "        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1",
     "        with:",
     "          repository: rogeragerup-code/agertechai-guardrails",
-    "          ref: ${{ inputs.ref }}",
+    "          ref: ${{ job.workflow_sha }}",
     "          path: .guardrails",
     "          persist-credentials: false",
+    "      - name: The scripts are from the same commit as this workflow",
+    "        env:",
+    "          SHA: ${{ job.workflow_sha }}",
+    "          REF: ${{ inputs.ref }}",
+    "        run: |",
+    "          [[ \"$SHA\" =~ ^[0-9a-f]{40}$ ]] || { echo \"::error::job.workflow_sha is not a commit SHA, so it is not known which scripts this check runs.\"; exit 1; }",
+    "          [ -z \"$REF\" ] || [ \"$REF\" = \"$SHA\" ] || { echo \"::error::ref: in the caller's guardrails.yml is not the commit in uses:. Remove ref:, the scripts are always fetched from the commit in uses:.\"; exit 1; }",
+    "          [ \"$(git -C .guardrails rev-parse HEAD)\" = \"$SHA\" ] || { echo \"::error::The scripts in .guardrails are not from the commit in uses:.\"; exit 1; }",
     "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0",
     "        with:",
     "          node-version: 20",
@@ -847,17 +860,21 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
       "#!/usr/bin/env node",
       'import { bevist } from "./bevis.mjs";',
       `import { kjor } from "${lib}";`,
-      `const { kode, linjer } = await ${kall};`,
+      `const { kode, dom, linjer } = await ${kall};`,
       "for (const l of linjer) console.log(l);",
       "process.exitCode = kode === 0 ? 0 : 1;",
-      `if (kode === 0) bevist("${navn}", ["kjor"], 1);`,
+      `if (kode === 0) bevist("${navn}", [dom], 1);`,
     ];
     sjekk("T6-inngang", JSON.stringify(inngang) === JSON.stringify(INNGANG), `${fil} uten kommentarer er ${JSON.stringify(inngang)}`);
   }
   // E235: bare nøyaktig 0 er grønt. De ekte inngangene kjøres mot et regelbibliotek som gir hver av disse kodene: en rød gren
   // som mister koden sin, skrev feilen og gikk ut med 0 (Codex r2 på G, 20.12), og Node godtar også teksten "0". Beviset
-  // skrives for nøyaktig 0 og ellers aldri.
-  const KODER = { null0: "0", en: "1", to: "2", udefinert: "undefined", null: "null", tekst: '"0"', kast: "(() => { throw new Error('vaktpost'); })()" };
+  // skrives for nøyaktig 0 med et navn på utfallet, og ellers aldri: `return { kode: 0 }` lagt inn et nytt sted må si hva som er dømt.
+  const NAVN = 'dom: "utfallet"';
+  const KODER = {
+    null0: `kode: 0, ${NAVN}`, en: `kode: 1, ${NAVN}`, to: `kode: 2, ${NAVN}`, udefinert: `kode: undefined, ${NAVN}`, null: `kode: null, ${NAVN}`, tekst: `kode: "0", ${NAVN}`,
+    kast: "kode: (() => { throw new Error('vaktpost'); })()", "uten navn": "kode: 0", "tomt navn": 'kode: 0, dom: ""', "navnet er et tall": "kode: 0, dom: 1",
+  };
   const rot = mkdtempSync(join(tmpdir(), "basevakt-t6-"));
   let inngangskjoringer = 0;
   copyFileSync(join(HER, "..", "bevis.mjs"), join(rot, "bevis.mjs"));
@@ -866,22 +883,26 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
     copyFileSync(join(HER, "..", inngangen), join(rot, inngangen));
     for (const [navn, kode] of Object.entries(KODER)) {
       inngangskjoringer++;
-      writeFileSync(join(rot, lib), `export const kjor = async () => ({ kode: ${kode}, linjer: ["linjen"] });\n`);
+      writeFileSync(join(rot, lib), `export const kjor = async () => ({ ${kode}, linjer: ["linjen"] });\n`);
       writeFileSync(bevisfil, "");
-      let exit = 0;
+      let exit = 0, ut = "";
       try {
-        execFileSync(process.execPath, [join(rot, inngangen)], { encoding: "utf8", stdio: "pipe", env: { PATH: process.env.PATH, GITHUB_OUTPUT: bevisfil } });
+        ut = execFileSync(process.execPath, [join(rot, inngangen)], { encoding: "utf8", stdio: "pipe", env: { PATH: process.env.PATH, GITHUB_OUTPUT: bevisfil } });
       } catch (e) {
         if (typeof e.status !== "number") throw e;
         exit = e.status;
+        ut = (e.stdout + e.stderr).replaceAll("\r\n", "\n"); // Node skriver CRLF på Windows
       }
+      // Linjene skrives før dommen, og en rød som kaster, sier hvorfor.
+      const grunn = navn === "kast" ? "Error: vaktpost\n" : navn.includes("navn") ? `Error: proof ${bevis}: what is judged green is not a list of names\n` : "linjen\n";
+      sjekk("T6-grunn", ut.includes(grunn), `${inngangen} med ${kode} skrev ikke ${JSON.stringify(grunn)}: ${ut}`);
       const skrevet = readFileSync(bevisfil, "utf8");
-      sjekk("T6-bevis", skrevet === (navn === "null0" ? `${bevis}_gronn=true\n` : ""), `${inngangen} med kode ${kode} skrev ${JSON.stringify(skrevet)}`);
-      sjekk("T6-kode", exit === (navn === "null0" ? 0 : 1), `${inngangen} med kode ${kode}: exit ${exit}`);
+      sjekk("T6-bevis", skrevet === (navn === "null0" ? `${bevis}_gronn=true\n` : ""), `${inngangen} med ${kode} skrev ${JSON.stringify(skrevet)}`);
+      sjekk("T6-kode", exit === (navn === "null0" ? 0 : 1), `${inngangen} med ${kode}: exit ${exit}`);
     }
   }
   rmSync(rot, { recursive: true }); // bare mappa denne testen laget med mkdtemp, uten koblinger
-  sjekk("T6-kode", inngangskjoringer === 14, `${inngangskjoringer} kjøringer, ventet 14`);
+  sjekk("T6-kode", inngangskjoringer === 20, `${inngangskjoringer} kjøringer, ventet 20`);
   // Registreringen (Codex r1, rad 14): CI-steget er `npm test`, og `npm test` kjører alle testene.
   const pakke = JSON.parse(readFileSync(join(HER, "..", "package.json"), "utf8"));
   sjekk("T6-selftest", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs && node test/bevis.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);

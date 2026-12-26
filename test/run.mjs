@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * Self-test: run guardrails against deliberately-broken fixtures and assert
- * every rule fires the expected number of times. Run: node test/run.mjs
+ * exactly which rules fire, and how many times. Run: node test/run.mjs
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,14 +13,14 @@ import { bevist } from "../bevis.mjs";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const script = join(__dirname, "..", "guardrails.mjs");
 
-/** The committed fixtures that were run. The proof at the end needs all of them. */
+/** The fixtures and the generated groups that were judged as expected. The proof at the end needs all of them. */
 const ran = [];
 function run(fixtureDir) {
-  if (/^fixtures/.test(fixtureDir)) ran.push(fixtureDir);
   try {
     const stdout = execFileSync("node", [script, resolve(__dirname, fixtureDir)], { encoding: "utf8" });
     return { exitCode: 0, output: stdout };
   } catch (e) {
+    if (typeof e.status !== "number") throw e; // it never started, or a signal ended it: not an answer
     return { exitCode: e.status, output: (e.stdout || "") + (e.stderr || "") };
   }
 }
@@ -32,24 +32,62 @@ function assert(cond, msg) {
 function count(output, rule) {
   return (output.match(new RegExp(`\\[${rule}\\]`, "g")) || []).length;
 }
-
-// ── Main fixture: every rule fires; hardened regexes catch the variants ─────
-const main = run("fixtures");
-assert(main.exitCode === 1, `fixtures: expected exit 1, got ${main.exitCode}`);
-const EXPECTED = {
-  "select-star": 3, //         bad.tsx + embedded-resource form + no-spill line
-  "dangerous-html": 1,
-  "cors-wildcard": 4, //       bad.tsx + lowercase + backtick + next.config key/value
-  "service-role-client": 1,
-  "weak-redirect": 1,
-  "secret-in-log": 2, //       bad.tsx + supabase/functions edge fn
-  "missing-rls": 1,
-  "missing-csp": 1,
-};
-for (const [rule, expected] of Object.entries(EXPECTED)) {
-  const got = count(main.output, rule);
-  if (got !== expected) failures.push(`fixtures: rule "${rule}" fired ${got} time(s), expected ${expected}`);
+/** A generated group, below. Its name is in the proof when it ran and nothing in it failed. */
+function group(name, judge) {
+  const before = failures.length;
+  judge();
+  if (failures.length === before) ran.push(name);
 }
+
+// ── The fixtures: the whole answer, for all of them ──────────────────────────
+// A number: green, with that many code files read. An object: red, with exactly these findings and no other. A fixture that is red
+// for another reason than its own, or green because its file wasn't read, is a failure here (five were red of no-code-files as well,
+// unseen, until 2026-12-26). The assertions further down read the same answers, and say which line or table it is about.
+const FIXTURES = {
+  fixtures: {
+    "select-star": 3, //         bad.tsx + embedded-resource form + no-spill line
+    "dangerous-html": 1,
+    "cors-wildcard": 4, //       bad.tsx + lowercase + backtick + next.config key/value
+    "service-role-client": 1,
+    "weak-redirect": 1,
+    "secret-in-log": 2, //       bad.tsx + supabase/functions edge fn
+    "missing-rls": 1,
+    "missing-csp": 1,
+  },
+  "fixtures-csp-report-only": { "missing-csp": 1 },
+  "fixtures-csp-suppressed": 1,
+  "fixtures-duplicate-edge": { "duplicate-edge-entry": 1 },
+  "fixtures-grants": { "missing-grant": 12, "missing-rls": 17 },
+  "fixtures-proxy-config-csp": 2,
+  "fixtures-proxy-csp": 1,
+  "fixtures-proxy-csp-commented": { "missing-csp": 1 },
+  "fixtures-proxy-no-csp": { "missing-csp": 1 },
+  "fixtures-sentry-no-boundary": 1,
+  "fixtures-sentry-no-scrub": { "sentry-scrub-disconnected": 2 },
+  "fixtures-sentry-scrub-suppressed": 1,
+  "fixtures-suite-comment-only": { "test-suite-unregistered": 1 },
+  "fixtures-suite-manifest-file": 1,
+  "fixtures-suite-registered": 1,
+  "fixtures-suite-unregistered": { "test-suite-unregistered": 1 },
+};
+const sorted = (o) => JSON.stringify(Object.entries(o).sort());
+const answers = {};
+for (const [name, expected] of Object.entries(FIXTURES)) {
+  const r = run(name);
+  answers[name] = r;
+  const got = {};
+  for (const [, rule] of r.output.matchAll(/^ {2}\[([a-z-]+)\] /gm)) got[rule] = (got[rule] ?? 0) + 1;
+  const total = Object.values(got).reduce((a, b) => a + b, 0);
+  const right =
+    typeof expected === "number"
+      ? r.exitCode === 0 && total === 0 && r.output.includes(`: ${name} passed (${expected} code files scanned).`)
+      : r.exitCode === 1 && sorted(got) === sorted(expected) && r.output.includes(`: ${total} finding(s) in ${name}:`);
+  if (right) ran.push(name);
+  else failures.push(`${name}: exit ${r.exitCode} with ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}: ${r.output.slice(0, 300)}`);
+}
+
+// ── Main fixture: hardened regexes catch the variants ────────────────────────
+const main = answers.fixtures;
 assert(/leaky_table/.test(main.output), "fixtures: missing-rls did not name leaky_table");
 for (const t of ["safe_table", "pgdump_table", "allowed_table", "ghost_table"]) {
   assert(!main.output.includes(t), `fixtures: ${t} was wrongly flagged`);
@@ -60,13 +98,11 @@ assert(
 );
 
 // ── Report-Only CSP must NOT satisfy missing-csp ─────────────────────────────
-const reportOnly = run("fixtures-csp-report-only");
-assert(reportOnly.exitCode === 1, `csp-report-only: expected exit 1, got ${reportOnly.exitCode}`);
+const reportOnly = answers["fixtures-csp-report-only"];
 assert(count(reportOnly.output, "missing-csp") === 1, "csp-report-only: missing-csp did not fire");
 
 // ── missing-csp suppression path (marker anywhere in the middleware file) ───
-const suppressedCsp = run("fixtures-csp-suppressed");
-assert(suppressedCsp.exitCode === 0, `csp-suppressed: expected exit 0, got ${suppressedCsp.exitCode}`);
+const suppressedCsp = answers["fixtures-csp-suppressed"];
 
 // ── Next 16 renamed middleware → proxy. The checker must SEE the new name ───
 // Before this, a migrated repo dropped silently out of rule 7: no file found,
@@ -74,16 +110,14 @@ assert(suppressedCsp.exitCode === 0, `csp-suppressed: expected exit 0, got ${sup
 // looking. Each case below is one rung of the severity ladder.
 
 // proxy.* WITH an enforcing CSP — the target shape, must be clean.
-const proxyCsp = run("fixtures-proxy-csp");
-assert(proxyCsp.exitCode === 0, `proxy-csp: expected exit 0, got ${proxyCsp.exitCode}`);
+const proxyCsp = answers["fixtures-proxy-csp"];
 assert(
   !/No proxy\.\* or middleware/.test(proxyCsp.output),
   "proxy-csp: checker did not recognise src/proxy.ts as the edge entrypoint",
 );
 
 // proxy.* with NO CSP anywhere — must be a hard fail, not a warning.
-const proxyNoCsp = run("fixtures-proxy-no-csp");
-assert(proxyNoCsp.exitCode === 1, `proxy-no-csp: expected exit 1, got ${proxyNoCsp.exitCode}`);
+const proxyNoCsp = answers["fixtures-proxy-no-csp"];
 assert(count(proxyNoCsp.output, "missing-csp") === 1, "proxy-no-csp: missing-csp did not fire on a proxy.ts");
 
 // proxy.* where the CSP header exists ONLY in comments — must fail. Until
@@ -91,8 +125,7 @@ assert(count(proxyNoCsp.output, "missing-csp") === 1, "proxy-no-csp: missing-csp
 // line still read as "enforcing CSP present" (mutation-proved on HR-Kompis).
 // This is the "can the word sit in a comment while the code changed?" test the
 // Sentry and suite rules already have; rule 7 lacked it.
-const proxyCommentedCsp = run("fixtures-proxy-csp-commented");
-assert(proxyCommentedCsp.exitCode === 1, `proxy-csp-commented: expected exit 1, got ${proxyCommentedCsp.exitCode}`);
+const proxyCommentedCsp = answers["fixtures-proxy-csp-commented"];
 assert(
   count(proxyCommentedCsp.output, "missing-csp") === 1,
   "proxy-csp-commented: a CSP header present ONLY in comments was accepted — comment stripping in rule 7 is broken, which is the exact false-green this fixture exists to prevent",
@@ -101,11 +134,7 @@ assert(
 // proxy.* without CSP but next.config has one — documented static-surface
 // exception (reference §1.4). Must WARN and must NOT gate: failing here would
 // red agertechai-web and agerup.it for a decision that was deliberate.
-const proxyConfigCsp = run("fixtures-proxy-config-csp");
-assert(
-  proxyConfigCsp.exitCode === 0,
-  `proxy-config-csp: expected exit 0 (warning, not a gate), got ${proxyConfigCsp.exitCode}`,
-);
+const proxyConfigCsp = answers["fixtures-proxy-config-csp"];
 assert(
   /next\.config does/.test(proxyConfigCsp.output),
   "proxy-config-csp: the next.config-CSP warning did not fire",
@@ -117,19 +146,14 @@ assert(
 
 // BOTH spellings present — Next resolves one and ignores the other in silence.
 // This duplicate shipped HR-Kompis to prod 404ing every unprefixed route.
-const duplicateEdge = run("fixtures-duplicate-edge");
-assert(duplicateEdge.exitCode === 1, `duplicate-edge: expected exit 1, got ${duplicateEdge.exitCode}`);
+const duplicateEdge = answers["fixtures-duplicate-edge"];
 assert(
   count(duplicateEdge.output, "duplicate-edge-entry") === 1,
   "duplicate-edge: duplicate-edge-entry did not fire when both middleware.ts and src/proxy.ts exist",
 );
 
 // ── Sentry without app/global-error.* — WARNS but must NOT gate ─────────────
-const sentryNoBoundary = run("fixtures-sentry-no-boundary");
-assert(
-  sentryNoBoundary.exitCode === 0,
-  `sentry-no-boundary: expected exit 0 (warning, not a gate), got ${sentryNoBoundary.exitCode}`,
-);
+const sentryNoBoundary = answers["fixtures-sentry-no-boundary"];
 assert(
   /no app\/global-error\.tsx/.test(sentryNoBoundary.output),
   "sentry-no-boundary: global-error warning did not fire",
@@ -149,7 +173,7 @@ assert(
 // The third asserts the inverse — a correctly wired init must stay silent, or
 // the rule is just noise that teaches people to suppress it.
 // ---------------------------------------------------------------------------
-const sentryNoScrub = run("fixtures-sentry-no-scrub");
+const sentryNoScrub = answers["fixtures-sentry-no-scrub"];
 // Use the existing count() helper, which anchors on the [rule-id] HEADER.
 // A bare substring count reads 2 findings as 4: each finding prints the rule id
 // twice — once in the header, once inside the guardrails-allow hint.
@@ -171,7 +195,7 @@ assert(
   "sentry-no-scrub: a correctly wired init was flagged (false positive)",
 );
 
-const sentrySuppressed = run("fixtures-sentry-scrub-suppressed");
+const sentrySuppressed = answers["fixtures-sentry-scrub-suppressed"];
 assert(
   !/sentry-scrub-disconnected/.test(sentrySuppressed.output),
   "sentry-scrub-suppressed: guardrails-allow marker was not honored",
@@ -181,8 +205,7 @@ assert(
 // Three fixtures, because two would not discriminate: firing on the broken one
 // proves nothing unless the correct one is proven to PASS, and neither proves
 // that a filename appearing only in PROSE is rejected.
-const suiteUnreg = run("fixtures-suite-unregistered");
-assert(suiteUnreg.exitCode === 1, `suite-unregistered: expected exit 1, got ${suiteUnreg.exitCode}`);
+const suiteUnreg = answers["fixtures-suite-unregistered"];
 assert(
   count(suiteUnreg.output, "test-suite-unregistered") === 1,
   "suite-unregistered: rule did not fire on a runner that globs without a manifest",
@@ -191,13 +214,13 @@ for (const s of ["01_alpha_test.sql", "02_beta_test.sql"]) {
   assert(suiteUnreg.output.includes(s), `suite-unregistered: did not name ${s}`);
 }
 
-const suiteReg = run("fixtures-suite-registered");
+const suiteReg = answers["fixtures-suite-registered"];
 assert(
   !/test-suite-unregistered/.test(suiteReg.output),
   "suite-registered: a runner that DOES name every suite was flagged — without this the rule could fire unconditionally and still look correct",
 );
 
-const suiteComment = run("fixtures-suite-comment-only");
+const suiteComment = answers["fixtures-suite-comment-only"];
 assert(
   count(suiteComment.output, "test-suite-unregistered") === 1,
   "suite-comment-only: suite names present ONLY in comments were accepted as a manifest — comment stripping is broken, and that is the exact false-green this rule exists to prevent",
@@ -208,7 +231,7 @@ assert(
 // this rule demanded the names live in run.mjs and would have turned CRM and
 // Aktsom red the moment the pin moved — caught by a pre-flight against all 13
 // repos before anything was pushed, not by CI afterwards.
-const suiteManifest = run("fixtures-suite-manifest-file");
+const suiteManifest = answers["fixtures-suite-manifest-file"];
 assert(
   !/test-suite-unregistered/.test(suiteManifest.output),
   "suite-manifest-file: a MANIFEST-file manifest was rejected — this is the shape CRM and Aktsom use",
@@ -223,7 +246,7 @@ assert(
 // service_role only, so their migrations grant authenticated and never
 // service_role. "Any grant" would pass it — and break every server path.
 // ---------------------------------------------------------------------------
-const grantsRun = run("fixtures-grants");
+const grantsRun = answers["fixtures-grants"];
 assert(
   count(grantsRun.output, "missing-grant") === 12,
   `grants: missing-grant fired ${count(grantsRun.output, "missing-grant")} time(s), expected 12`,
@@ -261,7 +284,7 @@ assert(count(main.output, "missing-grant") === 0, "fixtures: missing-grant fired
 // The runner reads `::` first on a line and `##[` anywhere on it, and a bare carriage return also ends a line there. Made here,
 // not committed: Windows has no name with a line break, so those two run in CI. One name per place that prints one: a
 // finding's file, a finding's message, and a warning.
-for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win32" ? [] : [["newline", "a\n::error::x"], ["carriage return", "a\r::error::x"]])]) {
+for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win32" ? [] : [["newline", "a\n::error::x"], ["carriage return", "a\r::error::x"]])]) group(`names ${label}`, () => {
   const dir = mkdtempSync(join(tmpdir(), "guardrails-names-"));
   for (const d of ["src", "supabase/migrations", "supabase/tests"]) mkdirSync(join(dir, d), { recursive: true });
   writeFileSync(join(dir, "supabase/migrations", `${bad}_undated.sql`), "select 1;\n");
@@ -280,12 +303,12 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
     assert(/error\]?(::)?x_undated\.sql/.test(r.output), `names (${label}): the warning does not name the file`);
     assert(!r.output.split(/\r\n|\r|\n/).some((l) => l.includes("##[") || l.trimStart().startsWith("::")), `names (${label}): a line is a workflow command: ${r.output}`);
   }
-}
+});
 
 // ── Every code file is read, except in the listed folders at the root ────────
 // One violation per file, so the findings ARE the list of files that were read. Each skipped folder has a twin under src/ that is
 // read: `src/app/build/` is a route. Made here, not committed: node_modules is ignored by git, and .well-known by most tools.
-{
+group("read", () => {
   const dir = mkdtempSync(join(tmpdir(), "guardrails-read-"));
   const write = (path, text) => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -302,6 +325,7 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
     "node_modules/a/index.js", "packages/unknown/node_modules/a/index.js", ".next/server/a.js", ".guardrails/guardrails.mjs", ".github/scripts/a.mjs",
     "src/styles.css", "src/data.json",
   ];
+  assert(EXT.length === 8 && READ.length === 26 && SKIPPED.length === 16, `read: ${EXT.length} extensions, ${READ.length} read and ${SKIPPED.length} skipped, expected 8, 26 and 16`);
   for (const f of [...READ, ...SKIPPED]) write(f, "db.from('t').select('*');\n");
   // A linked folder is read where the link is. A junction needs no rights on Windows, and is a plain link elsewhere.
   symlinkSync(join(dir, "scripts", "deep"), join(dir, "src", "linked"), "junction");
@@ -310,11 +334,24 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
   const hit = [...r.output.matchAll(/\[select-star\] (.+):1$/gm)].map((m) => m[1].replaceAll("\\", "/")).sort();
   assert(JSON.stringify(hit) === JSON.stringify([...READ].sort()), `read: the files read are ${JSON.stringify(hit)}`);
   rmSync(dir, { recursive: true }); // only the folder this test made with mkdtemp
-}
+});
+
+// A link that can't be followed to the end is red, not skipped: a dead one, and one to a folder it sits in. By the error it gives,
+// so a crash for another reason doesn't pass for it.
+for (const [label, to, code] of [["dead", "gone", "ENOENT"], ["to its parent", ".", "ELOOP"]]) group(`link ${label}`, () => {
+  const dir = mkdtempSync(join(tmpdir(), "guardrails-link-"));
+  writeFileSync(join(dir, "a.ts"), "export {};\n");
+  const clean = run(dir);
+  symlinkSync(join(dir, to), join(dir, "link"), "junction");
+  const r = run(dir);
+  unlinkSync(join(dir, "link")); // the link itself, before the folder this test made with mkdtemp
+  rmSync(dir, { recursive: true });
+  assert(clean.exitCode === 0 && r.exitCode === 1 && r.output.includes(`code: '${code}'`), `link ${label}: without it exit ${clean.exitCode}, with it exit ${r.exitCode}: ${r.output.slice(0, 600)}`);
+});
 
 // ── Code that is read may not point to a folder that isn't ───────────────────
 // The last line of each RED form is the one with the string.
-{
+group("import", () => {
   const dir = mkdtempSync(join(tmpdir(), "guardrails-import-"));
   mkdirSync(join(dir, "src/lib"), { recursive: true });
   const RED = [
@@ -323,18 +360,23 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
     'const b = await import(\n  "../../scripts/a.mjs"', 'const b = require(\n  "../../scripts/a.cjs"', 'import {\n  b,\n} from\n  "../../scripts/a";',
     'const b = import(/* webpackIgnore: true */ "../../scripts/a.mjs");', 'const b = require.resolve("../../scripts/a.cjs");', 'const b = import.meta.resolve("../../scripts/a.mjs");',
     'const b = new Worker(new URL("../../scripts/a.mjs", import.meta.url));', 'import b from "@/../scripts/a.mjs";', 'const path = "../../scripts/a.mjs";', "const b = import(`../../scripts/${name}.mjs`);",
+    // Another quote inside the string, or one that is open further left on the line.
+    'const c = "../../scripts/it\'s.mjs";', 'const c = import(`../../scripts/${name ?? "a"}.mjs`);', "const c = import(`../../scripts/${name ?? 'a'}.mjs`);",
+    '// see \'./foo and "../../scripts/a" isn\'t here', "const c = cond ? './x' : \"../../scripts/a\";", 'const c = "../../scripts/a\\"b.mjs";',
+    "const c = ['./a', \"../../scripts/b\", `../../scripts/c`];", 'x = "it\'s \'./ok" + "../../scripts/a" + \'y\';', 'const c = "../../scripts/a\\\\";',
   ];
   const GREEN = [
     'import a from "../scripts/a";', 'import a from "./tests/a";', 'import a from "@/lib/a";', 'import a from "scripts/a";', 'import a from "next/dist/build/a";', 'const text = "scripts/a.mjs";',
-    'import a from "../../scripts/a"; // guardrails-allow: unscanned-import',
+    'import a from "../../scripts/a"; // guardrails-allow: unscanned-import', 'const c = "../it\'s/scripts/a"; const d = "./ok\\"/../../scripts/a";',
   ];
+  assert(RED.length === 27 && GREEN.length === 8, `import: ${RED.length} red and ${GREEN.length} green forms, expected 27 and 8`);
   writeFileSync(join(dir, "src/lib/a.ts"), `${[...RED, ...GREEN].join("\n")}\n`);
   const r = run(dir);
   const lines = [...r.output.matchAll(/\[unscanned-import\] .+:(\d+)$/gm)].map((m) => Number(m[1]));
   const expected = RED.map((_, i) => RED.slice(0, i + 1).join("\n").split("\n").length);
   assert(r.exitCode === 1 && JSON.stringify(lines) === JSON.stringify(expected), `import: the lines flagged are ${lines}, expected ${expected}`);
   rmSync(dir, { recursive: true });
-}
+});
 
 // Registreringen (Fable r5 E50, r6 E57): CI kjører bare `npm test`, så `scripts.test` må kjøre alle testene. Påstanden står
 // her også, fordi det er denne testen som fortsatt kjører når de to andre fjernes.
@@ -345,7 +387,7 @@ assert(
 );
 
 const onDisk = readdirSync(__dirname).filter((d) => /^fixtures/.test(d) && d !== "fixtures-basevakt"); // that one is JSON for test/basevakt.mjs
-assert(JSON.stringify([...ran].sort()) === JSON.stringify(onDisk.sort()), `the fixtures run are ${ran}, on disk ${onDisk}`);
+assert(onDisk.length === 16 && JSON.stringify(Object.keys(FIXTURES).sort()) === JSON.stringify(onDisk.sort()), `the fixtures in the table are ${Object.keys(FIXTURES)}, on disk ${onDisk}`);
 
 if (failures.length) {
   console.error("✗ self-test FAILED:");
@@ -354,8 +396,6 @@ if (failures.length) {
   console.error("\n--- csp-report-only output ---\n" + reportOnly.output);
   process.exit(1);
 }
-console.log(
-  `✓ self-test passed — all ${Object.keys(EXPECTED).length} rules fire at expected counts; ` +
-    `safe/pg_dump/suppressed/commented tables not flagged; Report-Only rejected; missing-csp suppression honored.`,
-);
-bevist("test_run", ran, 16);
+console.log(`✓ self-test passed: ${onDisk.length} fixtures with exactly the findings expected, and ${ran.length - onDisk.length} generated groups.`);
+// The generated groups: `names` (one form on Windows, three elsewhere), `read`, two links and `import`.
+bevist("test_run", ran, 16 + (process.platform === "win32" ? 1 : 3) + 4);

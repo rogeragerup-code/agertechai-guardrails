@@ -30,7 +30,7 @@ const CODE_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", 
  * here. A folder that isn't on the list is read, so code in a place nobody thought of is checked, not skipped.
  *
  * Until 2026-12-26 this was the other way round, a list of the folders to READ. In crm-agertechai the edge file, the Sentry configs and
- * instrumentation.ts sit at the root, and the code rules never saw them.
+ * instrumentation.ts sit at the root, and the rules in the loop below never saw them.
  */
 const NOT_SHIPPED = new Map([
   // Rule 8 (secret-in-log) would apply here, because a CI log is read by others. It isn't checked: the five hits in HR-Kompis were
@@ -101,17 +101,23 @@ const STRONG_REDIRECT = /\/\^\\\/\(\?!\\\/\)\[\^\\\\\]\*\$\//; // /^\/(?!\/)[^\\
 // or a known secret identifier. High-signal patterns only (env vars ending
 // KEY/SECRET/TOKEN/PASSWORD, or compound secret var names) so prose like
 // console.log("token refreshed") does NOT trip it.
-/** A string that is a path from this file, or from the root or src/ (`@/`). The string, not the word before it: see unscanned-import. */
-const POINTS = /(['"`])((?:\.{1,2}\/|@\/)[^'"`]*)\1/g;
+/**
+ * A string that is a path from this file, or from the root or src/ (`@/`). The string, not the word before it: see unscanned-import.
+ * It ends at the quote that opened it, so `it's` and `${name ?? "a"}` are part of it. A lookahead, so every quote on the line is tried:
+ * one that is open further left (an apostrophe in a comment) hides nothing.
+ */
+const POINTS = /(?=(['"`])((?:\.{1,2}\/|@\/)(?:(?!\1)[^\\]|\\.)*)\1)/g;
 const CONSOLE_CALL = /console\.(?:log|error|warn|info|debug|trace)\s*\(/;
 const SECRET_IDENT =
   /process\.env\.[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CRED)[A-Z0-9_]*|\b(?:service[_-]?role[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)\b/i;
 
-/** The files the code rules went through. The proof at the end needs every one of them. */
-const read = [];
+/**
+ * What each loop over files got to the end of: `<loop>:<file>`. The proof at the end needs every file in every loop. The push is the
+ * last statement in the loop, so a `continue` someone adds above it is red.
+ */
+const judged = [];
 for (const file of codeFiles) {
   const text = readFileSync(file, "utf8");
-  read.push(fromRoot(file));
   const lines = text.split(/\r?\n/);
   const isClient = /^\s*['"]use client['"]/m.test(text);
   const hasStrongRedirect = STRONG_REDIRECT.test(text);
@@ -158,14 +164,13 @@ for (const file of codeFiles) {
 
     // The exception for NOT_SHIPPED holds only while shipped code doesn't point there. Judged on the string, whatever is done with it:
     // a list of import forms missed import() over two lines, a comment before the string, require.resolve and new URL (2026-12-26).
-    for (const [, , to] of line.matchAll(POINTS)) {
-      const targets = to.startsWith("@/") ? [join(ROOT, to.slice(2)), join(ROOT, "src", to.slice(2))] : [join(dirname(file), to)];
-      const folder = targets.map((t) => notShipped(fromRoot(t))).find((d) => d !== undefined);
-      if (folder !== undefined && !suppressed(lines, i, "unscanned-import")) {
-        flag("unscanned-import", file, n, `points to ${folder}/, which is not scanned (${NOT_SHIPPED.get(folder)}) — code that ships must sit where it is checked. Move it out of ${folder}/, or mark the line if this file doesn't ship.`);
-      }
+    const targets = [...line.matchAll(POINTS)].flatMap(([, , to]) => (to.startsWith("@/") ? [join(ROOT, to.slice(2)), join(ROOT, "src", to.slice(2))] : [join(dirname(file), to)]));
+    const folder = targets.map((t) => notShipped(fromRoot(t))).find((d) => d !== undefined);
+    if (folder !== undefined && !suppressed(lines, i, "unscanned-import")) {
+      flag("unscanned-import", file, n, `points to ${folder}/, which is not scanned (${NOT_SHIPPED.get(folder)}) — code that ships must sit where it is checked. Move it out of ${folder}/, or mark the line if this file doesn't ship.`);
     }
   }
+  judged.push(`lines:${fromRoot(file)}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -173,6 +178,7 @@ for (const file of codeFiles) {
 // migrations (a table may be created in one file and RLS-enabled in another).
 // ---------------------------------------------------------------------------
 const migDir = join(ROOT, "supabase", "migrations");
+const migrations = walk(migDir, new Set([".sql"])).sort((a, b) => a.localeCompare(b));
 if (existsSync(migDir)) {
   const created = new Map(); // bareName -> { file, line }
   const rlsEnabled = new Set(); // bareName
@@ -180,7 +186,7 @@ if (existsSync(migDir)) {
   // ALTER TABLE [IF EXISTS] [ONLY] — pg_dump emits the ONLY form.
   const RLS_RE = /alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:"?\w+"?\.)?"?(\w+)"?\s+enable\s+row\s+level\s+security/i;
 
-  for (const file of walk(migDir, new Set([".sql"]))) {
+  for (const file of migrations) {
     const lines = readFileSync(file, "utf8").split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
       // Strip SQL comments so commented-out DDL is never counted; suppression
@@ -193,6 +199,7 @@ if (existsSync(migDir)) {
       const r = RLS_RE.exec(code);
       if (r) rlsEnabled.add(r[1]);
     }
+    judged.push(`rls:${fromRoot(file)}`);
   }
 
   for (const [name, loc] of created) {
@@ -274,7 +281,6 @@ if (existsSync(migDir)) {
   // insert/update. Column-level grants (`select (a), update (b)`) don't count.
   const canWrite = (privs) => !/\(/.test(privs) && /\b(all|insert|update|delete)\b/i.test(privs);
 
-  const files = walk(migDir, new Set([".sql"])).sort((a, b) => a.localeCompare(b));
   const undated = [];
   const creates = []; // { kind, name, idx, file, line, needsSeq }
   const grants = []; // { kind: "table"|"function"|"sequence"|"all-*", name, idx, write }
@@ -282,11 +288,12 @@ if (existsSync(migDir)) {
   const seen = []; // every create in every dated file: { kind, name, idx }
   const drops = []; // { kind, name, idx }
 
-  files.forEach((file, idx) => {
+  migrations.forEach((file, idx) => {
     const base = file.split(/[\\/]/).pop();
     const date = (base.match(/^(\d{8})/) || [])[1];
     if (!date) {
       undated.push(relative(ROOT, file));
+      judged.push(`grant:${fromRoot(file)}`); // the one file this loop leaves early, and the warning below names it
       return;
     }
     const raw = readFileSync(file, "utf8");
@@ -370,6 +377,7 @@ if (existsSync(migDir)) {
       push("function", m);
     }
     seen.push(...fileCreates);
+    judged.push(`grant:${fromRoot(file)}`);
   });
 
   /** "ok" | "none" | "read-only" (a table grant exists but service_role can't write). */
@@ -584,46 +592,46 @@ if (existsSync(pkgPath)) {
 // ---------------------------------------------------------------------------
 for (const file of codeFiles) {
   const raw = readFileSync(file, "utf8");
-  if (!raw.includes("Sentry.init(")) continue;
-  if (/guardrails-allow:\s*sentry-scrub-disconnected\b/.test(raw)) continue;
-
-  const lines = [];
-  let inBlockComment = false;
-  for (const line of raw.split("\n")) {
-    const t = line.trim();
-    if (inBlockComment) {
-      if (t.includes("*/")) inBlockComment = false;
-      continue;
-    }
-    if (t.startsWith("/*")) {
-      if (!t.includes("*/")) inBlockComment = true;
-      continue;
-    }
-    if (t.startsWith("//") || t.startsWith("*")) continue;
-    lines.push(line);
-  }
-
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].includes("Sentry.init(")) continue;
-    let depth = 0;
-    const call = [];
-    for (let j = i; j < lines.length; j++) {
-      for (const ch of lines[j]) {
-        if (ch === "(") depth++;
-        else if (ch === ")") depth--;
+  if (raw.includes("Sentry.init(") && !/guardrails-allow:\s*sentry-scrub-disconnected\b/.test(raw)) {
+    const lines = [];
+    let inBlockComment = false;
+    for (const line of raw.split("\n")) {
+      const t = line.trim();
+      if (inBlockComment) {
+        if (t.includes("*/")) inBlockComment = false;
+        continue;
       }
-      call.push(lines[j]);
-      if (depth === 0 && call.length > 1) break;
+      if (t.startsWith("/*")) {
+        if (!t.includes("*/")) inBlockComment = true;
+        continue;
+      }
+      if (t.startsWith("//") || t.startsWith("*")) continue;
+      lines.push(line);
     }
-    if (!call.some((l) => l.includes("beforeSend"))) {
-      flag(
-        "sentry-scrub-disconnected",
-        file,
-        i + 1,
-        "Sentry.init() does not pass `beforeSend` — events reach Sentry unscrubbed, and a credential scrubber elsewhere in the repo cannot help if nothing calls it. Wire it (`beforeSend: scrubSentryEvent`), or add `// guardrails-allow: sentry-scrub-disconnected` if this init provably handles no user data.",
-      );
+
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].includes("Sentry.init(")) continue;
+      let depth = 0;
+      const call = [];
+      for (let j = i; j < lines.length; j++) {
+        for (const ch of lines[j]) {
+          if (ch === "(") depth++;
+          else if (ch === ")") depth--;
+        }
+        call.push(lines[j]);
+        if (depth === 0 && call.length > 1) break;
+      }
+      if (!call.some((l) => l.includes("beforeSend"))) {
+        flag(
+          "sentry-scrub-disconnected",
+          file,
+          i + 1,
+          "Sentry.init() does not pass `beforeSend` — events reach Sentry unscrubbed, and a credential scrubber elsewhere in the repo cannot help if nothing calls it. Wire it (`beforeSend: scrubSentryEvent`), or add `// guardrails-allow: sentry-scrub-disconnected` if this init provably handles no user data.",
+        );
+      }
     }
   }
+  judged.push(`sentry:${fromRoot(file)}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -750,13 +758,13 @@ if (existsSync(testsDir) && existsSync(suiteRunner)) {
 // File names come from the PR. GitHub's runner reads `::` first on a line and the older `##[` anywhere on it as a command
 // (actions/runner, src/Runner.Common/ActionCommand.cs), so a name stays on its line and never carries `##[`.
 // Nothing to judge is not a pass: the code sits somewhere this script does not look, or the checkout is empty.
-if (codeFiles.length === 0) findings.push({ ruleId: "no-code-files", file: ".", line: 1, message: "no code file found, so nothing was checked." });
+if (codeFiles.length === 0) findings.push({ ruleId: "no-code-files", file: ".", line: 1, message: "no code file found where the code rules read, so they checked nothing." });
 const oneLine = (s) => s.replace(/[\r\n]+/g, " ").replace(/##\[/g, "# #[");
 const repoName = relative(join(ROOT, ".."), ROOT) || ROOT;
 if (findings.length === 0) {
-  console.log(`✓ guardrails: ${repoName} passed (${read.length} code files scanned).`);
+  console.log(`✓ guardrails: ${repoName} passed (${judged.filter((n) => n.startsWith("lines:")).length} code files scanned).`);
   for (const w of warnings) console.log(`  ⚠ ${oneLine(w)}`);
-  bevist("guardrails", read, codeFiles.length);
+  bevist("guardrails", judged, codeFiles.length * 2 + migrations.length * 2);
 } else {
   console.error(`✗ guardrails: ${findings.length} finding(s) in ${repoName}:\n`);
   for (const f of findings) {

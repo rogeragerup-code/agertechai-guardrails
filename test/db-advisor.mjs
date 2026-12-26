@@ -73,11 +73,23 @@ async function kjorMed({ env = {}, rot = TOM, sec, perf = perfTom, ...resten }) 
   for (const k of Object.keys(full)) if (full[k] === undefined) delete full[k];
   try {
     const ut = await kjor({ env: full, rot, hent, vent: "vent" in resten ? resten.vent : async (ms) => void pauser.push(ms) });
+    // Hvert grønne utfall har sitt navn, og et rødt har ikke noe: inngangen beviser navnet. Første linje sier hvilket det er, og den
+    // dømmes mot inngangen i A1–A7.
+    const [, ventet] = ut.kode === 0 ? DOM.find(([start]) => ut.linjer[0].startsWith(start)) ?? [] : [];
+    sjekk("A-dom", ut.dom === ventet && (ut.kode === 0) === (ventet !== undefined), `exit ${ut.kode} har navnet ${JSON.stringify(ut.dom)}, ventet ${JSON.stringify(ventet)}: ${ut.linjer[0]}`);
+    if (ut.dom !== undefined) domNavn.add(ut.dom);
     return { ...ut, kall, pauser, frister, nSec: kall.filter((k) => k.url === SEC).length, nPerf: kall.filter((k) => k.url === PERF).length };
   } finally {
     AbortSignal.timeout = ekteTimeout;
   }
 }
+const DOM = [
+  ["[db-advisor] security: ", "judged"],
+  ["[db-advisor] skipped — Dependabot started this run", "Dependabot"],
+  ["[db-advisor] skipped — no Supabase usage detected", "no Supabase"],
+  ["::warning title=Supabase DB advisor gate not wired::", "not wired"],
+];
+const domNavn = new Set();
 // Hvert kall i hele testen: GET uten kropp, tokenet som Bearer, `redirect: "manual"`, og signalet fra en frist på 15 s.
 let kallTotalt = 0;
 function sjekkKall(id, ut) {
@@ -683,6 +695,7 @@ const GRUNN = {
   sjekk("A9-registrering", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs && node test/bevis.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);
 }
 
+sjekk("A-dom", domNavn.size === 4, `navnene på de grønne utfallene er ${[...domNavn].join(", ")}, ventet fire`);
 rmSync(tmp, { recursive: true }); // bare mappa denne testen laget med mkdtemp, uten koblinger
 tall.kall = kallTotalt;
 
