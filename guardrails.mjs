@@ -26,13 +26,15 @@ const ROOT = process.argv[2] ? process.argv[2] : process.cwd();
 const CODE_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]);
 /**
  * Every code file in the repo is read, except in these folders. They sit at the ROOT: `src/app/build/` and `src/app/docs/` are
- * routes. The reason is what makes the exception true, and `unscanned-import` below holds it: code that is read may not import from
+ * routes. The reason is what makes the exception true, and `unscanned-import` below holds it: code that is read may not point
  * here. A folder that isn't on the list is read, so code in a place nobody thought of is checked, not skipped.
  *
  * Until 2026-12-26 this was the other way round, a list of the folders to READ. In crm-agertechai the edge file, the Sentry configs and
  * instrumentation.ts sit at the root, and the code rules never saw them.
  */
 const NOT_SHIPPED = new Map([
+  // Rule 8 (secret-in-log) would apply here, because a CI log is read by others. It isn't checked: the five hits in HR-Kompis were
+  // help text and strings, none a value (2026-12-26), and CI masks its secrets. The repos have checks of their own for that.
   ["scripts", "run by hand or in CI, never by a user"],
   ["tests", "tests, with broken examples in strings"],
   ["supabase/tests", "tests, with broken examples in strings"],
@@ -54,7 +56,8 @@ function walk(dir, exts, acc = []) {
   if (!existsSync(dir)) return acc;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
+    // A linked folder is code too. A dead link, or a link to a parent, throws: red.
+    if (entry.isDirectory() || (entry.isSymbolicLink() && statSync(full).isDirectory())) {
       if (!skipDir(entry.name, fromRoot(full))) walk(full, exts, acc);
     } else if (exts.has(extname(entry.name))) {
       acc.push(full);
@@ -98,7 +101,8 @@ const STRONG_REDIRECT = /\/\^\\\/\(\?!\\\/\)\[\^\\\\\]\*\$\//; // /^\/(?!\/)[^\\
 // or a known secret identifier. High-signal patterns only (env vars ending
 // KEY/SECRET/TOKEN/PASSWORD, or compound secret var names) so prose like
 // console.log("token refreshed") does NOT trip it.
-const IMPORT = /(?:\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*(['"`])([^'"`]+)\1/g;
+/** A string that is a path from this file, or from the root or src/ (`@/`). The string, not the word before it: see unscanned-import. */
+const POINTS = /(['"`])((?:\.{1,2}\/|@\/)[^'"`]*)\1/g;
 const CONSOLE_CALL = /console\.(?:log|error|warn|info|debug|trace)\s*\(/;
 const SECRET_IDENT =
   /process\.env\.[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CRED)[A-Z0-9_]*|\b(?:service[_-]?role[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)\b/i;
@@ -152,12 +156,13 @@ for (const file of codeFiles) {
       flag("secret-in-log", file, n, "console.* logging a secret (env key/token/service-role) — logs leak into transcripts and aggregators; redact or remove.");
     }
 
-    // The exception for NOT_SHIPPED holds only while shipped code doesn't import from there. `@/` is the root or src/.
-    for (const [, , to] of line.matchAll(IMPORT)) {
-      const targets = to.startsWith(".") ? [fromRoot(join(dirname(file), to))] : to.startsWith("@/") ? [to.slice(2), `src/${to.slice(2)}`] : [];
-      const folder = targets.map(notShipped).find((d) => d !== undefined);
+    // The exception for NOT_SHIPPED holds only while shipped code doesn't point there. Judged on the string, whatever is done with it:
+    // a list of import forms missed import() over two lines, a comment before the string, require.resolve and new URL (2026-12-26).
+    for (const [, , to] of line.matchAll(POINTS)) {
+      const targets = to.startsWith("@/") ? [join(ROOT, to.slice(2)), join(ROOT, "src", to.slice(2))] : [join(dirname(file), to)];
+      const folder = targets.map((t) => notShipped(fromRoot(t))).find((d) => d !== undefined);
       if (folder !== undefined && !suppressed(lines, i, "unscanned-import")) {
-        flag("unscanned-import", file, n, `imports from ${folder}/, which is not scanned (${NOT_SHIPPED.get(folder)}) — code that ships must sit where it is checked. Move it out of ${folder}/.`);
+        flag("unscanned-import", file, n, `points to ${folder}/, which is not scanned (${NOT_SHIPPED.get(folder)}) — code that ships must sit where it is checked. Move it out of ${folder}/, or mark the line if this file doesn't ship.`);
       }
     }
   }

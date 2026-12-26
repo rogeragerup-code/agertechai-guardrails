@@ -4,7 +4,7 @@
  * every rule fires the expected number of times. Run: node test/run.mjs
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -303,28 +303,36 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
     "src/styles.css", "src/data.json",
   ];
   for (const f of [...READ, ...SKIPPED]) write(f, "db.from('t').select('*');\n");
+  // A linked folder is read where the link is. A junction needs no rights on Windows, and is a plain link elsewhere.
+  symlinkSync(join(dir, "scripts", "deep"), join(dir, "src", "linked"), "junction");
+  READ.push("src/linked/a.ts");
   const r = run(dir);
   const hit = [...r.output.matchAll(/\[select-star\] (.+):1$/gm)].map((m) => m[1].replaceAll("\\", "/")).sort();
   assert(JSON.stringify(hit) === JSON.stringify([...READ].sort()), `read: the files read are ${JSON.stringify(hit)}`);
   rmSync(dir, { recursive: true }); // only the folder this test made with mkdtemp
 }
 
-// ── Code that is read may not import from a folder that isn't ────────────────
+// ── Code that is read may not point to a folder that isn't ───────────────────
+// The last line of each RED form is the one with the string.
 {
   const dir = mkdtempSync(join(tmpdir(), "guardrails-import-"));
   mkdirSync(join(dir, "src/lib"), { recursive: true });
   const RED = [
     'import { a } from "../../scripts/lib/a.mjs";', "import a from '../../tests/helpers/a';", 'export * from "../../supabase/tests/a.mjs";', 'import "../../videos/a";',
     'const a = await import("../../docs/a.mjs");', 'const a = require("../../scripts/a.cjs");', 'import a from "@/scripts/a";', "const a = import(`../../build/a.js`);",
+    'const b = await import(\n  "../../scripts/a.mjs"', 'const b = require(\n  "../../scripts/a.cjs"', 'import {\n  b,\n} from\n  "../../scripts/a";',
+    'const b = import(/* webpackIgnore: true */ "../../scripts/a.mjs");', 'const b = require.resolve("../../scripts/a.cjs");', 'const b = import.meta.resolve("../../scripts/a.mjs");',
+    'const b = new Worker(new URL("../../scripts/a.mjs", import.meta.url));', 'import b from "@/../scripts/a.mjs";', 'const path = "../../scripts/a.mjs";', "const b = import(`../../scripts/${name}.mjs`);",
   ];
   const GREEN = [
-    'import a from "../scripts/a";', 'import a from "./tests/a";', 'import a from "@/lib/a";', 'import a from "scripts/a";', 'import a from "next/dist/build/a";', 'const path = "../../scripts/a.mjs";',
+    'import a from "../scripts/a";', 'import a from "./tests/a";', 'import a from "@/lib/a";', 'import a from "scripts/a";', 'import a from "next/dist/build/a";', 'const text = "scripts/a.mjs";',
     'import a from "../../scripts/a"; // guardrails-allow: unscanned-import',
   ];
   writeFileSync(join(dir, "src/lib/a.ts"), `${[...RED, ...GREEN].join("\n")}\n`);
   const r = run(dir);
   const lines = [...r.output.matchAll(/\[unscanned-import\] .+:(\d+)$/gm)].map((m) => Number(m[1]));
-  assert(r.exitCode === 1 && JSON.stringify(lines) === JSON.stringify(RED.map((_, i) => i + 1)), `import: the lines flagged are ${lines}, expected 1-${RED.length}`);
+  const expected = RED.map((_, i) => RED.slice(0, i + 1).join("\n").split("\n").length);
+  assert(r.exitCode === 1 && JSON.stringify(lines) === JSON.stringify(expected), `import: the lines flagged are ${lines}, expected ${expected}`);
   rmSync(dir, { recursive: true });
 }
 
