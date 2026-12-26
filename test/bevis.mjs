@@ -185,15 +185,18 @@ if (!WINDOWS) {
   const tomt = kode();
   celle("B3 guardrails.mjs: et repo uten kode", tomt.kode === 1 && tomt.fil === "" && tomt.ut.includes("[no-code-files]"), `exit ${tomt.kode}, fila ${JSON.stringify(tomt.fil)}: ${tomt.ut}`);
 
-  // B5: `.guardrails` er et ekte git-tre med én commit, og SHA og REF er det kalleren og GitHub gir.
+  // B5: `.guardrails` er et ekte git-tre der skriptene er i commiten, og SHA og REF er det kalleren og GitHub gir.
+  rmSync(join(kaller, ".guardrails", "ut.mjs")); // fra B3
+  kopier();
   const git = (...args) => kjor("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: join(kaller, ".guardrails"), env: { HOME: tmp } });
-  for (const args of [["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"]]) {
+  for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]]) {
     const r = git(...args);
     if (r.kode !== 0) throw new Error(`git ${args[0]}: ${r.ut}`);
   }
   const sha = git("rev-parse", "HEAD").ut.trim();
   const samme = steg("check.yml", "The scripts are from the same commit as this workflow");
-  const [IKKE_SHA, REF, HENTET] = ["::error::job.workflow_sha is not a commit SHA", "::error::ref: in the caller's guardrails.yml is not the commit in uses:", "::error::The scripts in .guardrails are not from the commit in uses:"];
+  const steget = (SHA, ref) => kjor("bash", ["-e", "-c", samme], { cwd: kaller, env: { PATH: "/usr/bin:/bin", SHA, ...(ref === undefined ? {} : { REF: ref }) } });
+  const [IKKE_SHA, REF, HENTET, ENDRET] = ["::error::job.workflow_sha is not a commit SHA", "::error::ref: in the caller's guardrails.yml is not the commit in uses:", "::error::The scripts in .guardrails are not from the commit in uses:", "::error::A file in .guardrails is not as it is in the commit in uses:"];
   const annen = sha.replace(/^./, (c) => (c === "0" ? "1" : "0"));
   for (const [navn, SHA, ref, grunn] of [
     ["uten ref", sha, "", null],
@@ -213,8 +216,22 @@ if (!WINDOWS) {
     ["en annen commit er hentet", annen, "", HENTET],
     ["en annen commit er hentet, og ref er lik", annen, annen, HENTET],
   ]) {
-    const r = kjor("bash", ["-e", "-c", samme], { cwd: kaller, env: { PATH: "/usr/bin:/bin", SHA, ...(ref === undefined ? {} : { REF: ref }) } });
+    const r = steget(SHA, ref);
     celle(`B5 ${navn}`, grunn === null ? r.kode === 0 && r.ut === "" : r.kode === 1 && r.ut.startsWith(grunn), `exit ${r.kode}: ${r.ut}`);
+  }
+  // Riktig commit, men filene er ikke som i den: endret, lagt til, borte, og et tre git ikke kan lese.
+  const skript = (n) => join(kaller, ".guardrails", n);
+  for (const [navn, gjor, angre, kode, grunn] of [
+    ["et skript er endret", () => writeFileSync(skript("guardrails.mjs"), "process.exit(0);\n"), kopier, 1, ENDRET],
+    ["en fil er lagt til", () => writeFileSync(skript("ny.mjs"), "\n"), () => rmSync(skript("ny.mjs")), 1, ENDRET],
+    ["et skript er borte", () => rmSync(skript("bevis.mjs")), kopier, 1, ENDRET],
+    ["indeksen kan ikke leses", () => writeFileSync(skript(".git/index"), "x"), () => {}, 128, "fatal: "],
+  ]) {
+    const foer = steget(sha, "");
+    gjor();
+    const r = steget(sha, "");
+    angre();
+    celle(`B5 ${navn}`, foer.kode === 0 && r.kode === kode && r.ut.includes(grunn), `før: exit ${foer.kode}: ${foer.ut}, etter: exit ${r.kode}: ${r.ut}`);
   }
 }
 
@@ -225,4 +242,4 @@ if (feil.length) {
   process.exit(1);
 }
 console.log(`✓ bevis-selvtesten bestått: ${gronne.length} celler${WINDOWS ? " (B2, B3 og B5 trenger bash og kjøres i CI)" : ""}.`);
-bevist("test_bevis", gronne, WINDOWS ? 18 : 72);
+bevist("test_bevis", gronne, WINDOWS ? 18 : 76);

@@ -40,6 +40,14 @@ jobs:
     # kan et hengende nettkall (Advisor-steget) bruke opp til 360 minutter.
     timeout-minutes: 10
     steps:
+      # FØRST, mens arbeidsmappa er tom. REGELEN: etter at kallerens filer er hentet, kjører ingen andres kode her enn actions/checkout.
+      # setup-node spør `node`, `npm` og `yarn` om utgaven i arbeidsmappa, og yarn 1 starter fila `yarn-path` peker på i `.yarnrc`.
+      # Sto steget etter hentingen, kunne en PR uten endring i en workflow bytte ut skriptene under før de kjørte, også det som får
+      # SUPABASE_ACCESS_TOKEN (lest i kilden 26.12.2026). `cache:` og `node-version-file:` leser filer fra kalleren: legg dem ikke til.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
       # persist-credentials: false på BEGGE checkouts — denne workflowen leser bare
       # kode og pusher aldri. Uten flagget skriver checkout v2+ GITHUB_TOKEN inn i
       # .git/config, der ethvert senere steg (inkl. tredjeparts-actions) kan lese
@@ -60,7 +68,8 @@ jobs:
           path: .guardrails
           persist-credentials: false
 
-      # Etter hentingen: det som ligger der, ikke det checkout ble bedt om. En tom verdi ville gitt main. `inputs.ref` er tekst fra
+      # Etter hentingen: det som ligger der, ikke det checkout ble bedt om, og hver fil slik den er i commiten. `CHANGED` står på sin egen
+      # linje, så `bash -e` stopper når git feiler: inne i `[ ]` ville det gitt en tom tekst og grønt. En tom SHA ville gitt main. `inputs.ref` er tekst fra
       # kalleren og kommer derfor inn gjennom `env`. Cellene står i test/bevis.mjs (B5).
       - name: The scripts are from the same commit as this workflow
         env:
@@ -70,10 +79,8 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::job.workflow_sha is not a commit SHA, so it is not known which scripts this check runs."; exit 1; }
           [ -z "$REF" ] || [ "$REF" = "$SHA" ] || { echo "::error::ref: in the caller's guardrails.yml is not the commit in uses:. Remove ref:, the scripts are always fetched from the commit in uses:."; exit 1; }
           [ "$(git -C .guardrails rev-parse HEAD)" = "$SHA" ] || { echo "::error::The scripts in .guardrails are not from the commit in uses:."; exit 1; }
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 20
+          CHANGED="$(git -C .guardrails status --porcelain)"
+          [ -z "$CHANGED" ] || { echo "::error::A file in .guardrails is not as it is in the commit in uses:."; exit 1; }
 
       # Basevakten (basevakt.mjs, regel V' 19.12.2026): rød når basen er byttet etter siste push, så de påkrevde sjekkene
       # kjørte mot den gamle basen. Den står før kodeskanningen og har ingen `if`, fordi en hoppet jobb eller et hoppet steg
