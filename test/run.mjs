@@ -4,15 +4,19 @@
  * every rule fires the expected number of times. Run: node test/run.mjs
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bevist } from "../bevis.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const script = join(__dirname, "..", "guardrails.mjs");
 
+/** The committed fixtures that were run. The proof at the end needs all of them. */
+const ran = [];
 function run(fixtureDir) {
+  if (/^fixtures/.test(fixtureDir)) ran.push(fixtureDir);
   try {
     const stdout = execFileSync("node", [script, resolve(__dirname, fixtureDir)], { encoding: "utf8" });
     return { exitCode: 0, output: stdout };
@@ -262,6 +266,9 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
   for (const d of ["src", "supabase/migrations", "supabase/tests"]) mkdirSync(join(dir, d), { recursive: true });
   writeFileSync(join(dir, "supabase/migrations", `${bad}_undated.sql`), "select 1;\n");
   writeFileSync(join(dir, "supabase/tests", "run.mjs"), "// no manifest\n");
+  const none = run(dir);
+  assert(none.exitCode === 1 && count(none.output, "no-code-files") === 1 && /1 finding\(s\)/.test(none.output), `names (${label}): a repo with no code file is not red: exit ${none.exitCode}: ${none.output}`);
+  writeFileSync(join(dir, "src", "clean.ts"), "export {};\n");
   const clean = run(dir);
   writeFileSync(join(dir, "src", `${bad}.ts`), "db.from('t').select('*');\n");
   writeFileSync(join(dir, "supabase/tests", `${bad}_test.sql`), "select 1;\n");
@@ -325,9 +332,12 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
 // her også, fordi det er denne testen som fortsatt kjører når de to andre fjernes.
 const pakke = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8"));
 assert(
-  pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs",
+  pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs && node test/bevis.mjs",
   `T6-registrering: scripts.test i package.json er ${JSON.stringify(pakke.scripts?.test)}`,
 );
+
+const onDisk = readdirSync(__dirname).filter((d) => /^fixtures/.test(d) && d !== "fixtures-basevakt"); // that one is JSON for test/basevakt.mjs
+assert(JSON.stringify([...ran].sort()) === JSON.stringify(onDisk.sort()), `the fixtures run are ${ran}, on disk ${onDisk}`);
 
 if (failures.length) {
   console.error("✗ self-test FAILED:");
@@ -340,3 +350,4 @@ console.log(
   `✓ self-test passed — all ${Object.keys(EXPECTED).length} rules fire at expected counts; ` +
     `safe/pg_dump/suppressed/commented tables not flagged; Report-Only rejected; missing-csp suppression honored.`,
 );
+bevist("test_run", ran, 16);

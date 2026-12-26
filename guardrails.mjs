@@ -19,6 +19,7 @@
 
 import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
 import { dirname, join, relative, extname } from "node:path";
+import { bevist } from "./bevis.mjs";
 
 const ROOT = process.argv[2] ? process.argv[2] : process.cwd();
 
@@ -102,8 +103,11 @@ const CONSOLE_CALL = /console\.(?:log|error|warn|info|debug|trace)\s*\(/;
 const SECRET_IDENT =
   /process\.env\.[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CRED)[A-Z0-9_]*|\b(?:service[_-]?role[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)\b/i;
 
+/** The files the code rules went through. The proof at the end needs every one of them. */
+const read = [];
 for (const file of codeFiles) {
   const text = readFileSync(file, "utf8");
+  read.push(fromRoot(file));
   const lines = text.split(/\r?\n/);
   const isClient = /^\s*['"]use client['"]/m.test(text);
   const hasStrongRedirect = STRONG_REDIRECT.test(text);
@@ -740,19 +744,21 @@ if (existsSync(testsDir) && existsSync(suiteRunner)) {
 // ---------------------------------------------------------------------------
 // File names come from the PR. GitHub's runner reads `::` first on a line and the older `##[` anywhere on it as a command
 // (actions/runner, src/Runner.Common/ActionCommand.cs), so a name stays on its line and never carries `##[`.
+// Nothing to judge is not a pass: the code sits somewhere this script does not look, or the checkout is empty.
+if (codeFiles.length === 0) findings.push({ ruleId: "no-code-files", file: ".", line: 1, message: "no code file found, so nothing was checked." });
 const oneLine = (s) => s.replace(/[\r\n]+/g, " ").replace(/##\[/g, "# #[");
 const repoName = relative(join(ROOT, ".."), ROOT) || ROOT;
 if (findings.length === 0) {
-  console.log(`✓ guardrails: ${repoName} passed (${codeFiles.length} code files scanned).`);
+  console.log(`✓ guardrails: ${repoName} passed (${read.length} code files scanned).`);
   for (const w of warnings) console.log(`  ⚠ ${oneLine(w)}`);
-  process.exit(0);
+  bevist("guardrails", read, codeFiles.length);
+} else {
+  console.error(`✗ guardrails: ${findings.length} finding(s) in ${repoName}:\n`);
+  for (const f of findings) {
+    console.error(`  [${f.ruleId}] ${oneLine(f.file)}:${f.line}`);
+    console.error(`      ${oneLine(f.message)}\n`);
+  }
+  for (const w of warnings) console.error(`  ⚠ ${oneLine(w)}`);
+  console.error(`\nFix the above or suppress a provably-safe line with: // guardrails-allow: <rule-id>`);
+  process.exitCode = 1;
 }
-
-console.error(`✗ guardrails: ${findings.length} finding(s) in ${repoName}:\n`);
-for (const f of findings) {
-  console.error(`  [${f.ruleId}] ${oneLine(f.file)}:${f.line}`);
-  console.error(`      ${oneLine(f.message)}\n`);
-}
-for (const w of warnings) console.error(`  ⚠ ${oneLine(w)}`);
-console.error(`\nFix the above or suppress a provably-safe line with: // guardrails-allow: <rule-id>`);
-process.exit(1);

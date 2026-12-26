@@ -17,13 +17,20 @@ jobs:
     # Målt 2026-10-18: 11–14 s.
     timeout-minutes: 10
     steps:
-      # Selftesten kjører bare `npm test` (test/run.mjs, test/basevakt.mjs og test/db-advisor.mjs) — den pusher ingenting, så tokenet skal
+      # Selftesten kjører bare `npm test` (de fire testfilene i test/) — den pusher ingenting, så tokenet skal
       # ikke bli liggende i .git/config (checkout v2+ skriver den dit som default). Ett steg, og fila og `scripts.test`
       # i package.json er låst tekst i test/basevakt.mjs (T6-selftest, Fable r5 E50).
+      # Hver testfil skriver sitt eget bevis som siste handling (bevis.mjs), og steget er rødt når ett av dem mangler.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
-      - run: npm test
+      - name: Selvtestene
+        run: |
+          npm test
+          grep -qx "test_run_gronn=true" "$GITHUB_OUTPUT" || { echo "::error::This check is not proven to have run: test/run.mjs exited 0 without writing test_run_gronn=true. That is its last act, and it only happens when everything is judged green."; exit 1; }
+          grep -qx "test_basevakt_gronn=true" "$GITHUB_OUTPUT" || { echo "::error::This check is not proven to have run: test/basevakt.mjs exited 0 without writing test_basevakt_gronn=true. That is its last act, and it only happens when everything is judged green."; exit 1; }
+          grep -qx "test_db_advisor_gronn=true" "$GITHUB_OUTPUT" || { echo "::error::This check is not proven to have run: test/db-advisor.mjs exited 0 without writing test_db_advisor_gronn=true. That is its last act, and it only happens when everything is judged green."; exit 1; }
+          grep -qx "test_bevis_gronn=true" "$GITHUB_OUTPUT" || { echo "::error::This check is not proven to have run: test/bevis.mjs exited 0 without writing test_bevis_gronn=true. That is its last act, and it only happens when everything is judged green."; exit 1; }

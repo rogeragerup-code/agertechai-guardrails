@@ -3,9 +3,12 @@
 // db-advisor-lib.mjs, which the tests import. The text without comments is locked in test/basevakt.mjs (T6-inngang).
 //
 // Never process.exit() after a fetch: on Windows Node it trips a libuv assert while undici handles are still closing, turning
-// exit 0 into exit 127. Set exitCode and let the loop drain instead. Only exactly 0 is green (E235).
+// exit 0 into exit 127. Set exitCode and let the loop drain instead. Only exactly 0 is green (E235). The proof says that kjor()
+// ran to the end with 0, and the step in check.yml is red without it (bevis.mjs).
+import { bevist } from "./bevis.mjs";
 import { kjor } from "./db-advisor-lib.mjs";
 
 const { kode, linjer } = await kjor({ rot: process.argv[2] || "." });
 for (const l of linjer) console.log(l);
 process.exitCode = kode === 0 ? 0 : 1;
+if (kode === 0) bevist("advisor", ["kjor"], 1);

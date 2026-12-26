@@ -69,16 +69,26 @@ jobs:
       # én linje og går ut med 0. GITHUB_TOKEN settes i miljøet bare for dette steget, og steget leser bare. De to
       # checkout-stegene over bruker også `github.token` (standarden i actions/checkout) til å hente koden, men skriver det
       # ikke til .git/config (persist-credentials: false). Hele fila er låst tekst i test/basevakt.mjs (T6, Fable r5 E50).
+      #
+      # Hvert av de tre stegene er ett kall og så linja som krever beviset kallet skrev som siste handling (bevis.mjs). Exit 0 alene
+      # er ikke nok: et skript som går ut før det har dømt noe, er rødt. Med `uses:` på en ny SHA og `ref:` på en eldre er stegene
+      # røde, fordi de gamle skriptene ikke skriver det. De to flyttes sammen.
       - name: Basevakt (påkrevde sjekker mot dagens base)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node .guardrails/basevakt.mjs
+        run: |
+          node .guardrails/basevakt.mjs
+          grep -qx "basevakt_gronn=true" "$GITHUB_OUTPUT" || { echo "::error::This check is not proven to have run: basevakt.mjs exited 0 without writing basevakt_gronn=true. That is its last act, and it only happens when everything is judged green."; exit 1; }
 
       - name: Run guardrails (code)
-        run: node .guardrails/guardrails.mjs .
+        run: |
+          node .guardrails/guardrails.mjs .
+          grep -qx "guardrails_gronn=true" "$GITHUB_OUTPUT" || { echo "::error::This check is not proven to have run: guardrails.mjs exited 0 without writing guardrails_gronn=true. That is its last act, and it only happens when everything is judged green."; exit 1; }
 
       - name: Run Supabase Security Advisor (database)
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: ${{ inputs.supabase_project_ref }}
-        run: node .guardrails/db-advisor.mjs .
+        run: |
+          node .guardrails/db-advisor.mjs .
+          grep -qx "advisor_gronn=true" "$GITHUB_OUTPUT" || { echo "::error::This check is not proven to have run: db-advisor.mjs exited 0 without writing advisor_gronn=true. That is its last act, and it only happens when everything is judged green."; exit 1; }

@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dom, kjor, tid } from "../basevakt-lib.mjs";
+import { bevist } from "../bevis.mjs";
 
 const HER = dirname(fileURLToPath(import.meta.url));
 const API = "https://api.github.com";
@@ -678,7 +679,7 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
   const lenke = join(tmp, "lenke");
   const kaller = join(tmp, "kaller");
   const guardrails = join(kaller, ".guardrails");
-  const kopier = ["basevakt.mjs", "basevakt-lib.mjs"].map((f) => [join(HER, "..", f), join(guardrails, f)]);
+  const kopier = ["basevakt.mjs", "basevakt-lib.mjs", "bevis.mjs"].map((f) => [join(HER, "..", f), join(guardrails, f)]);
   try {
     const push = kjorCli([skript], { GITHUB_EVENT_NAME: "push" });
     sjekk("T5", push.kode === 0 && push.ut === "basevakt: hendelsen er push, ikke pull_request; ingenting å dømme.\n", `push: exit ${push.kode}: ${push.ut}`);
@@ -708,7 +709,7 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
     symlinkSync(join(HER, ".."), lenke, "junction");
     const lenket = kjorCli(["--import", falsk, join(lenke, "basevakt.mjs")], pr("rod"));
     sjekk("T5", lenket.kode === 1 && lenket.ut.startsWith(`::error title=basevakt::${FAST_ROD}\n`), `lenket sti: exit ${lenket.kode}: ${lenket.ut}`);
-    // E68: kallerens layout. Begge filene ligger under `.guardrails` i en egen mappe, cwd er den mappa, og argumentet er
+    // E68: kallerens layout. De tre filene ligger under `.guardrails` i en egen mappe, cwd er den mappa, og argumentet er
     // ordrett `.guardrails/basevakt.mjs`, som i check.yml. Grønn og rød dom.
     mkdirSync(kaller);
     mkdirSync(guardrails);
@@ -793,14 +794,20 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
     "      - name: Basevakt (påkrevde sjekker mot dagens base)",
     "        env:",
     "          GITHUB_TOKEN: ${{ github.token }}",
-    "        run: node .guardrails/basevakt.mjs",
+    "        run: |",
+    "          node .guardrails/basevakt.mjs",
+    "          grep -qx \"basevakt_gronn=true\" \"$GITHUB_OUTPUT\" || { echo \"::error::This check is not proven to have run: basevakt.mjs exited 0 without writing basevakt_gronn=true. That is its last act, and it only happens when everything is judged green.\"; exit 1; }",
     "      - name: Run guardrails (code)",
-    "        run: node .guardrails/guardrails.mjs .",
+    "        run: |",
+    "          node .guardrails/guardrails.mjs .",
+    "          grep -qx \"guardrails_gronn=true\" \"$GITHUB_OUTPUT\" || { echo \"::error::This check is not proven to have run: guardrails.mjs exited 0 without writing guardrails_gronn=true. That is its last act, and it only happens when everything is judged green.\"; exit 1; }",
     "      - name: Run Supabase Security Advisor (database)",
     "        env:",
     "          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}",
     "          SUPABASE_PROJECT_REF: ${{ inputs.supabase_project_ref }}",
-    "        run: node .guardrails/db-advisor.mjs .",
+    "        run: |",
+    "          node .guardrails/db-advisor.mjs .",
+    "          grep -qx \"advisor_gronn=true\" \"$GITHUB_OUTPUT\" || { echo \"::error::This check is not proven to have run: db-advisor.mjs exited 0 without writing advisor_gronn=true. That is its last act, and it only happens when everything is judged green.\"; exit 1; }",
   ]);
   lik("T6-selftest", ".github/workflows/selftest.yml", [
     "name: selftest",
@@ -821,41 +828,55 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
     "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0",
     "        with:",
     "          node-version: 20",
-    "      - run: npm test",
+    "      - name: Selvtestene",
+    "        run: |",
+    "          npm test",
+    "          grep -qx \"test_run_gronn=true\" \"$GITHUB_OUTPUT\" || { echo \"::error::This check is not proven to have run: test/run.mjs exited 0 without writing test_run_gronn=true. That is its last act, and it only happens when everything is judged green.\"; exit 1; }",
+    "          grep -qx \"test_basevakt_gronn=true\" \"$GITHUB_OUTPUT\" || { echo \"::error::This check is not proven to have run: test/basevakt.mjs exited 0 without writing test_basevakt_gronn=true. That is its last act, and it only happens when everything is judged green.\"; exit 1; }",
+    "          grep -qx \"test_db_advisor_gronn=true\" \"$GITHUB_OUTPUT\" || { echo \"::error::This check is not proven to have run: test/db-advisor.mjs exited 0 without writing test_db_advisor_gronn=true. That is its last act, and it only happens when everything is judged green.\"; exit 1; }",
+    "          grep -qx \"test_bevis_gronn=true\" \"$GITHUB_OUTPUT\" || { echo \"::error::This check is not proven to have run: test/bevis.mjs exited 0 without writing test_bevis_gronn=true. That is its last act, and it only happens when everything is judged green.\"; exit 1; }",
   ]);
   // E68: inngangsfila uten kommentarlinjer og tomme linjer er lik teksten her, så en betingelse lagt til er rød. Det samme
   // gjelder inngangen til Advisor (E210).
-  for (const [fil, lib, kall] of [
-    ["basevakt.mjs", "./basevakt-lib.mjs", "kjor()"],
-    ["db-advisor.mjs", "./db-advisor-lib.mjs", 'kjor({ rot: process.argv[2] || "." })'],
+  for (const [fil, lib, kall, navn] of [
+    ["basevakt.mjs", "./basevakt-lib.mjs", "kjor()", "basevakt"],
+    ["db-advisor.mjs", "./db-advisor-lib.mjs", 'kjor({ rot: process.argv[2] || "." })', "advisor"],
   ]) {
     const inngang = readFileSync(join(HER, "..", fil), "utf8").replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim() !== "" && !/^\s*\/\//.test(l));
     const INNGANG = [
       "#!/usr/bin/env node",
+      'import { bevist } from "./bevis.mjs";',
       `import { kjor } from "${lib}";`,
       `const { kode, linjer } = await ${kall};`,
       "for (const l of linjer) console.log(l);",
       "process.exitCode = kode === 0 ? 0 : 1;",
+      `if (kode === 0) bevist("${navn}", ["kjor"], 1);`,
     ];
     sjekk("T6-inngang", JSON.stringify(inngang) === JSON.stringify(INNGANG), `${fil} uten kommentarer er ${JSON.stringify(inngang)}`);
   }
   // E235: bare nøyaktig 0 er grønt. De ekte inngangene kjøres mot et regelbibliotek som gir hver av disse kodene: en rød gren
-  // som mister koden sin, skrev feilen og gikk ut med 0 (Codex r2 på G, 20.12), og Node godtar også teksten "0".
+  // som mister koden sin, skrev feilen og gikk ut med 0 (Codex r2 på G, 20.12), og Node godtar også teksten "0". Beviset
+  // skrives for nøyaktig 0 og ellers aldri.
   const KODER = { null0: "0", en: "1", to: "2", udefinert: "undefined", null: "null", tekst: '"0"', kast: "(() => { throw new Error('vaktpost'); })()" };
   const rot = mkdtempSync(join(tmpdir(), "basevakt-t6-"));
   let inngangskjoringer = 0;
-  for (const [inngangen, lib] of [["basevakt.mjs", "basevakt-lib.mjs"], ["db-advisor.mjs", "db-advisor-lib.mjs"]]) {
+  copyFileSync(join(HER, "..", "bevis.mjs"), join(rot, "bevis.mjs"));
+  const bevisfil = join(rot, "output");
+  for (const [inngangen, lib, bevis] of [["basevakt.mjs", "basevakt-lib.mjs", "basevakt"], ["db-advisor.mjs", "db-advisor-lib.mjs", "advisor"]]) {
     copyFileSync(join(HER, "..", inngangen), join(rot, inngangen));
     for (const [navn, kode] of Object.entries(KODER)) {
       inngangskjoringer++;
       writeFileSync(join(rot, lib), `export const kjor = async () => ({ kode: ${kode}, linjer: ["linjen"] });\n`);
+      writeFileSync(bevisfil, "");
       let exit = 0;
       try {
-        execFileSync(process.execPath, [join(rot, inngangen)], { encoding: "utf8", stdio: "pipe", env: { PATH: process.env.PATH } });
+        execFileSync(process.execPath, [join(rot, inngangen)], { encoding: "utf8", stdio: "pipe", env: { PATH: process.env.PATH, GITHUB_OUTPUT: bevisfil } });
       } catch (e) {
         if (typeof e.status !== "number") throw e;
         exit = e.status;
       }
+      const skrevet = readFileSync(bevisfil, "utf8");
+      sjekk("T6-bevis", skrevet === (navn === "null0" ? `${bevis}_gronn=true\n` : ""), `${inngangen} med kode ${kode} skrev ${JSON.stringify(skrevet)}`);
       sjekk("T6-kode", exit === (navn === "null0" ? 0 : 1), `${inngangen} med kode ${kode}: exit ${exit}`);
     }
   }
@@ -863,7 +884,7 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
   sjekk("T6-kode", inngangskjoringer === 14, `${inngangskjoringer} kjøringer, ventet 14`);
   // Registreringen (Codex r1, rad 14): CI-steget er `npm test`, og `npm test` kjører alle testene.
   const pakke = JSON.parse(readFileSync(join(HER, "..", "package.json"), "utf8"));
-  sjekk("T6-selftest", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);
+  sjekk("T6-selftest", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs && node test/bevis.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);
   tall.T6 = `check.yml, selftest.yml, scripts.test og de to inngangsfilene med ${inngangskjoringer} koder`;
 }
 
@@ -873,3 +894,4 @@ if (feil.length) {
   process.exit(1);
 }
 console.log(`✓ basevakt-selvtesten bestått: ${Object.entries(tall).map(([k, v]) => `${k} ${v}`).join("; ")}.`);
+bevist("test_basevakt", Object.keys(tall), 10);
