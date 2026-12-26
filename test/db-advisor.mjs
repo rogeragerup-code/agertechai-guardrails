@@ -669,6 +669,7 @@ const GRUNN = {
       sett.push(`${navn} (${[...new Set(spor)].join(" | ")})`);
     }
     AbortSignal.timeout = ekteTimeout;
+    sjekk("A8", sett.length === 6, `${sett.length} former ble dømt, ventet 6`);
     // CLI-en mot en uferdig 401-kropp: kroppen slippes, så prosessen er ute før fristen på 15 s (E225). Grensen på 10 s er
     // romslig med vilje: den skiller bare de to.
     stier.length = 0;
@@ -693,6 +694,7 @@ const GRUNN = {
   // Den samme påstanden står i de to andre testene, så hver av de tre fanger at en av de andre mangler (Codex r1, 20.12).
   const pakke = JSON.parse(readFileSync(join(HER, "..", "package.json"), "utf8"));
   sjekk("A9-registrering", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs && node test/bevis.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);
+  tall.A9 = "scripts.test";
 }
 
 sjekk("A-dom", domNavn.size === 4, `navnene på de grønne utfallene er ${[...domNavn].join(", ")}, ventet fire`);
@@ -712,4 +714,4 @@ if (feil.length) {
   process.exit(1);
 }
 console.log(`✓ db-advisor-selvtesten bestått: ${Object.entries(tall).map(([k, v]) => `${k} ${v}`).join("; ")}.`);
-bevist("test_db_advisor", Object.keys(tall), 9);
+bevist("test_db_advisor", Object.keys(tall), 10);

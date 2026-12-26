@@ -4,7 +4,7 @@
  * exactly which rules fire, and how many times. Run: node test/run.mjs
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,11 +32,23 @@ function assert(cond, msg) {
 function count(output, rule) {
   return (output.match(new RegExp(`\\[${rule}\\]`, "g")) || []).length;
 }
-/** A generated group, below. Its name is in the proof when it ran and nothing in it failed. */
+/** A generated group, below. Its name is in the proof when it ran to the end, where it gives `true`, and nothing in it failed. */
 function group(name, judge) {
   const before = failures.length;
-  judge();
+  const done = judge();
+  if (done !== true) failures.push(`${name}: the group did not run to its end`);
   if (failures.length === before) ran.push(name);
+}
+/** Every finding, as `rule file:line`. The generated groups compare the whole list, so a finding too many is a failure too. */
+const found = (output) => [...output.matchAll(/^ {2}\[([a-z-]+)\] (.+:\d+)$/gm)].map(([, rule, at]) => `${rule} ${at.replaceAll("\\", "/")}`).sort();
+const same = (a, b) => JSON.stringify(a) === JSON.stringify([...b].sort());
+/** Run on a folder and require exactly these findings: exit 1 and the count in the first line, or exit 0 and no finding. */
+function judged(label, dir, expected) {
+  const r = run(dir);
+  const got = found(r.output);
+  const head = expected.length === 0 ? "✓ guardrails: " : `✗ guardrails: ${expected.length} finding(s) in `;
+  assert(r.exitCode === (expected.length === 0 ? 0 : 1) && r.output.startsWith(head) && same(got, expected), `${label}: exit ${r.exitCode} with ${JSON.stringify(got)}, expected ${JSON.stringify([...expected].sort())}: ${r.output.slice(0, 300)}`);
+  return r;
 }
 
 // ── The fixtures: the whole answer, for all of them ──────────────────────────
@@ -85,6 +97,35 @@ for (const [name, expected] of Object.entries(FIXTURES)) {
   if (right) ran.push(name);
   else failures.push(`${name}: exit ${r.exitCode} with ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}: ${r.output.slice(0, 300)}`);
 }
+
+// ── A green fixture is green because the rule ran, not because it didn't ─────
+// Each has a twin: the same folder with one text changed, and then exactly one finding, of the rule the fixture is about. Made here
+// from the fixture itself, so the two can't drift apart. `sentry-no-boundary` only warns, so its twin has the file and no warning.
+// Limit: a name that stays silent inside a RED fixture (`safe_table`, the eighteen in `fixtures-grants`) has no twin.
+const TWINS = {
+  "fixtures-csp-suppressed": ["middleware.ts", "guardrails-allow: missing-csp", "no marker", ["missing-csp middleware.ts:1"]],
+  "fixtures-proxy-csp": ["src/proxy.ts", '"Content-Security-Policy"', '"X-Nothing"', ["missing-csp src/proxy.ts:1"]],
+  "fixtures-proxy-config-csp": ["next.config.ts", '"Content-Security-Policy"', '"X-Nothing"', ["missing-csp src/proxy.ts:1"]],
+  "fixtures-sentry-scrub-suppressed": ["sentry.server.config.ts", "guardrails-allow: sentry-scrub-disconnected", "no marker", ["sentry-scrub-disconnected sentry.server.config.ts:5"]],
+  "fixtures-suite-registered": ["supabase/tests/run.mjs", '"01_alpha_test.sql", ', "", ["test-suite-unregistered supabase/tests/run.mjs:1"]],
+  "fixtures-suite-manifest-file": ["supabase/tests/MANIFEST", "01_alpha_test.sql", "# 01_alpha_test.sql", ["test-suite-unregistered supabase/tests/run.mjs:1"]],
+  "fixtures-sentry-no-boundary": ["src/app/page.tsx", "no sibling global-error.tsx", "one", []],
+};
+const green = Object.keys(FIXTURES).filter((n) => typeof FIXTURES[n] === "number");
+assert(JSON.stringify(green.sort()) === JSON.stringify(Object.keys(TWINS).sort()), `the green fixtures are ${green}, with a twin ${Object.keys(TWINS)}`);
+for (const [name, [file, from, to, expected]] of Object.entries(TWINS)) group(`twin of ${name}`, () => {
+  const dir = mkdtempSync(join(tmpdir(), "guardrails-twin-"));
+  cpSync(join(__dirname, name), dir, { recursive: true });
+  const parts = readFileSync(join(dir, file), "utf8").split(from);
+  if (parts.length !== 2) throw new Error(`twin of ${name}: ${JSON.stringify(from)} is ${parts.length - 1} times in ${file}`);
+  writeFileSync(join(dir, file), parts.join(to));
+  if (name === "fixtures-sentry-no-boundary") writeFileSync(join(dir, "src/app/global-error.tsx"), "export {};\n");
+  const r = judged(`twin of ${name}`, dir, expected);
+  if (/suite/.test(name)) assert(r.output.includes("MANIFEST file: 01_alpha_test.sql. "), `twin of ${name}: it does not name the one suite: ${r.output}`);
+  if (name === "fixtures-sentry-no-boundary") assert(!/global-error/.test(r.output), `twin of ${name}: the warning is there with the file in place: ${r.output}`);
+  rmSync(dir, { recursive: true }); // only the folder this test made with mkdtemp
+  return true;
+});
 
 // ── Main fixture: hardened regexes catch the variants ────────────────────────
 const main = answers.fixtures;
@@ -226,6 +267,9 @@ assert(
   "suite-comment-only: suite names present ONLY in comments were accepted as a manifest — comment stripping is broken, and that is the exact false-green this rule exists to prevent",
 );
 
+// Both: one is only in a line comment, the other in a block comment as well.
+assert(suiteComment.output.includes("MANIFEST file: 01_alpha_test.sql, 02_beta_test.sql. "), `suite-comment-only: it does not name both suites: ${suiteComment.output}`);
+
 // The shape the fleet actually uses: a separate supabase/tests/MANIFEST file
 // (one filename per line, `#` comments) read by the runner. The first draft of
 // this rule demanded the names live in run.mjs and would have turned CRM and
@@ -303,6 +347,7 @@ for (const [label, bad] of [["##[", "##[error]x"], ...(process.platform === "win
     assert(/error\]?(::)?x_undated\.sql/.test(r.output), `names (${label}): the warning does not name the file`);
     assert(!r.output.split(/\r\n|\r|\n/).some((l) => l.includes("##[") || l.trimStart().startsWith("::")), `names (${label}): a line is a workflow command: ${r.output}`);
   }
+  return true;
 });
 
 // ── Every code file is read, except in the listed folders at the root ────────
@@ -327,26 +372,79 @@ group("read", () => {
   ];
   assert(EXT.length === 8 && READ.length === 26 && SKIPPED.length === 16, `read: ${EXT.length} extensions, ${READ.length} read and ${SKIPPED.length} skipped, expected 8, 26 and 16`);
   for (const f of [...READ, ...SKIPPED]) write(f, "db.from('t').select('*');\n");
-  // A linked folder is read where the link is. A junction needs no rights on Windows, and is a plain link elsewhere.
-  symlinkSync(join(dir, "scripts", "deep"), join(dir, "src", "linked"), "junction");
-  READ.push("src/linked/a.ts");
-  const r = run(dir);
-  const hit = [...r.output.matchAll(/\[select-star\] (.+):1$/gm)].map((m) => m[1].replaceAll("\\", "/")).sort();
-  assert(JSON.stringify(hit) === JSON.stringify([...READ].sort()), `read: the files read are ${JSON.stringify(hit)}`);
+  judged("read", dir, [...READ.map((f) => `select-star ${f}:1`), "missing-csp middleware.ts:1"]); // the middleware has no CSP
   rmSync(dir, { recursive: true }); // only the folder this test made with mkdtemp
+  return true;
 });
 
-// A link that can't be followed to the end is red, not skipped: a dead one, and one to a folder it sits in. By the error it gives,
-// so a crash for another reason doesn't pass for it.
-for (const [label, to, code] of [["dead", "gone", "ENOENT"], ["to its parent", ".", "ELOOP"]]) group(`link ${label}`, () => {
-  const dir = mkdtempSync(join(tmpdir(), "guardrails-link-"));
-  writeFileSync(join(dir, "a.ts"), "export {};\n");
-  const clean = run(dir);
-  symlinkSync(join(dir, to), join(dir, "link"), "junction");
-  const r = run(dir);
-  unlinkSync(join(dir, "link")); // the link itself, before the folder this test made with mkdtemp
+// ── A link where code is read is one finding, and is not followed ────────────
+// `scripts/deep/a.ts` has a violation, so a link that is followed gives another finding, and a link that throws gives none. A junction
+// needs no rights on Windows, and is a plain link elsewhere. A linked file does need them, so that form runs in CI. The names go
+// through the same filter as in the `names` groups.
+const LINKS = {
+  "to a folder": ["src/linked", "scripts/deep", ["linked-path src/linked:1"]],
+  "to a file": ["src/linked.ts", "scripts/deep/a.ts", ["linked-path src/linked.ts:1"]],
+  "to nothing": ["src/linked", "gone", ["linked-path src/linked:1"]],
+  "to its parent": ["src/linked", "src", ["linked-path src/linked:1"]],
+  "in migrations": ["supabase/migrations/linked", "scripts/deep", ["linked-path supabase/migrations/linked:1"]], // both walks pass it
+  "with a command in its name": ["src/##[error]x", "scripts/deep", ["linked-path src/# #[error]x:1"]],
+  "in a folder that is not read": ["scripts/linked", "scripts/deep", []],
+  "in place of a folder that is not read": ["node_modules", "scripts/deep", []],
+};
+for (const [label, [at, to, expected]] of Object.entries(LINKS)) {
+  if (process.platform === "win32" && label === "to a file") continue;
+  group(`link ${label}`, () => {
+    const dir = mkdtempSync(join(tmpdir(), "guardrails-link-"));
+    for (const d of ["src", "scripts/deep", "supabase/migrations"]) mkdirSync(join(dir, d), { recursive: true });
+    writeFileSync(join(dir, "src/a.ts"), "export {};\n");
+    writeFileSync(join(dir, "scripts/deep/a.ts"), "db.from('t').select('*');\n");
+    writeFileSync(join(dir, "supabase/migrations/20261101_a.sql"), "select 1;\n");
+    judged(`link ${label}: without it`, dir, []);
+    symlinkSync(join(dir, to), join(dir, at), label === "to a file" ? "file" : "junction");
+    judged(`link ${label}`, dir, expected);
+    unlinkSync(join(dir, at)); // the link itself, before the folder this test made with mkdtemp
+    rmSync(dir, { recursive: true });
+    return true;
+  });
+}
+
+// ── Sentry.init: the call, and only the code in it ───────────────────────────
+// One form per file. The number is the line with the call when it is a finding, and 0 when it isn't.
+group("sentry", () => {
+  const dir = mkdtempSync(join(tmpdir(), "guardrails-sentry-"));
+  const FORMS = [
+    [1, "Sentry.init({ dsn });\nconst beforeSend = makeScrubber();"],
+    [1, "Sentry.init({\n  dsn, // beforeSend temporarily disconnected\n});"],
+    [1, "Sentry.init({\n  dsn,//beforeSend off\n});"],
+    [1, "Sentry.init({ dsn, /* beforeSend off */ tracesSampleRate: 1 });"],
+    [1, "Sentry.init({\n  dsn, /* beforeSend\n  is off */\n});"],
+    [1, "Sentry.init({\n  dsn,\n  beforeSendTransaction: scrub,\n});"],
+    [1, 'Sentry.init({\n  release: "without beforeSend",\n});'],
+    [1, "Sentry.init({\n  release: `without ${'x'} beforeSend`,\n});"],
+    [1, 'Sentry.init({\n  release: "(",\n});\nother({ beforeSend });'],
+    [1, "Sentry.init({\n  beforeSend: scrub,\n"],
+    [2, "foo(a,\n  b); Sentry.init({ dsn });"],
+    // Red, and wrongly so (README): the call is only mentioned, after code on the same line, and a template inside a template.
+    [1, "x(); // Sentry.init( later"],
+    [1, "Sentry.init({\n  release: `a${x ? `(` : ''}`,\n  beforeSend,\n});"],
+    // The line is the one in the file, with whole-line comments above and inside.
+    [5, "/*\n * Sentry.init(\n */\n// beforeSend\nSentry.init({\n  // beforeSend: scrub,\n  dsn,\n});"],
+    [0, 'Sentry.init({ dsn: "https://x@o1.ingest.sentry.io/1", beforeSend: scrub });'],
+    [0, "Sentry.init({\n  dsn,\n  beforeSend,\n});"],
+    [0, "Sentry.init({\n  dsn: a(b(1)),\n  beforeSend(event) { return scrub(event); },\n});"],
+    [0, "foo(a,\n  b); Sentry.init({\n  dsn,\n  beforeSend,\n});"],
+    [0, 'Sentry.init({\n  release: ":)", // it\'s (\n  beforeSend: scrub,\n});'],
+    [0, 'Sentry.init({\n  release: `a${b("c")}`,\n  beforeSend,\n});'],
+    [0, String.raw`Sentry.init({ denyUrls: [/extensions\//i, /^chrome:\/\//i], ignoreErrors: [/can't/, /\(/], beforeSend: scrub });`],
+  ];
+  assert(FORMS.length === 21 && FORMS.filter(([line]) => line > 0).length === 14, `sentry: ${FORMS.length} forms, expected 21, 14 of them red`);
+  FORMS.forEach(([, text], i) => writeFileSync(join(dir, `f${i}.ts`), `${text}\n`));
+  const r = judged("sentry", dir, FORMS.flatMap(([line], i) => (line === 0 ? [] : [`sentry-scrub-disconnected f${i}.ts:${line}`])));
+  // Each of the green ones was read: with `beforeSend` renamed in every file, all of them are red.
+  FORMS.forEach(([, text], i) => writeFileSync(join(dir, `f${i}.ts`), `${text.replaceAll("beforeSend", "beforeSent")}\n`));
+  assert(count(run(dir).output, "sentry-scrub-disconnected") === FORMS.length, `sentry: a form is green without beforeSend: ${r.output}`);
   rmSync(dir, { recursive: true });
-  assert(clean.exitCode === 0 && r.exitCode === 1 && r.output.includes(`code: '${code}'`), `link ${label}: without it exit ${clean.exitCode}, with it exit ${r.exitCode}: ${r.output.slice(0, 600)}`);
+  return true;
 });
 
 // ── Code that is read may not point to a folder that isn't ───────────────────
@@ -363,19 +461,24 @@ group("import", () => {
     // Another quote inside the string, or one that is open further left on the line.
     'const c = "../../scripts/it\'s.mjs";', 'const c = import(`../../scripts/${name ?? "a"}.mjs`);', "const c = import(`../../scripts/${name ?? 'a'}.mjs`);",
     '// see \'./foo and "../../scripts/a" isn\'t here', "const c = cond ? './x' : \"../../scripts/a\";", 'const c = "../../scripts/a\\"b.mjs";',
+    // Through the folder, wherever the string ends: a query, a fragment, the folder itself with one, and in and out again.
+    'import "../../scripts/a.mjs?base=../../../..";', 'import "../../scripts/a.mjs#../../../..";', 'import "@/../scripts/a.mjs?base=../../..";', 'import "../../scripts?a";', 'import "@/scripts#a";', 'const c = "../../docs/../src/a";',
     "const c = ['./a', \"../../scripts/b\", `../../scripts/c`];", 'x = "it\'s \'./ok" + "../../scripts/a" + \'y\';', 'const c = "../../scripts/a\\\\";',
   ];
   const GREEN = [
     'import a from "../scripts/a";', 'import a from "./tests/a";', 'import a from "@/lib/a";', 'import a from "scripts/a";', 'import a from "next/dist/build/a";', 'const text = "scripts/a.mjs";',
     'import a from "../../scripts/a"; // guardrails-allow: unscanned-import', 'const c = "../it\'s/scripts/a"; const d = "./ok\\"/../../scripts/a";',
+    'import "./a.mjs?scripts/b";', 'import "../lib/a?from=scripts#docs";',
   ];
-  assert(RED.length === 27 && GREEN.length === 8, `import: ${RED.length} red and ${GREEN.length} green forms, expected 27 and 8`);
-  writeFileSync(join(dir, "src/lib/a.ts"), `${[...RED, ...GREEN].join("\n")}\n`);
-  const r = run(dir);
-  const lines = [...r.output.matchAll(/\[unscanned-import\] .+:(\d+)$/gm)].map((m) => Number(m[1]));
-  const expected = RED.map((_, i) => RED.slice(0, i + 1).join("\n").split("\n").length);
-  assert(r.exitCode === 1 && JSON.stringify(lines) === JSON.stringify(expected), `import: the lines flagged are ${lines}, expected ${expected}`);
+  assert(RED.length === 33 && GREEN.length === 10, `import: ${RED.length} red and ${GREEN.length} green forms, expected 33 and 10`);
+  // The last line is a finding of another rule, and its number says that every form above it was written.
+  const all = [...RED, ...GREEN, "db.from('t').select('*');"];
+  writeFileSync(join(dir, "src/lib/a.ts"), `${all.join("\n")}\n`);
+  const last = (forms) => forms.join("\n").split("\n").length;
+  const below = last([...RED, ...GREEN]) + 1;
+  judged("import", dir, [...RED.map((_, i) => `unscanned-import src/lib/a.ts:${last(RED.slice(0, i + 1))}`), `select-star src/lib/a.ts:${below}`]);
   rmSync(dir, { recursive: true });
+  return true;
 });
 
 // Registreringen (Fable r5 E50, r6 E57): CI kjører bare `npm test`, så `scripts.test` må kjøre alle testene. Påstanden står
@@ -397,5 +500,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(`✓ self-test passed: ${onDisk.length} fixtures with exactly the findings expected, and ${ran.length - onDisk.length} generated groups.`);
-// The generated groups: `names` (one form on Windows, three elsewhere), `read`, two links and `import`.
-bevist("test_run", ran, 16 + (process.platform === "win32" ? 1 : 3) + 4);
+// The generated groups: seven twins, `names` (one form on Windows, three elsewhere), `read`, the links (seven and eight), `sentry` and `import`.
+bevist("test_run", ran, 16 + 7 + (process.platform === "win32" ? 1 + 7 : 3 + 8) + 3);

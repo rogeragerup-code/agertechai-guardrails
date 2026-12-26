@@ -247,6 +247,7 @@ const BASE_ENDRET = { base: { ref: { from: "gren2" }, sha: { from: ANNEN } } };
   const mappe = join(HER, "fixtures-basevakt");
   const filer = readdirSync(mappe).sort();
   sjekk("T3", JSON.stringify(filer) === JSON.stringify(Object.keys(FIKSTURER)), `fiksturene er ${filer.join(", ")}`);
+  const domt = [];
   for (const f of filer) {
     const tekst = readFileSync(join(mappe, f), "utf8").replace(/\r\n/g, "\n");
     const sum = createHash("sha256").update(tekst).digest("hex");
@@ -270,8 +271,10 @@ const BASE_ENDRET = { base: { ref: { from: "gren2" }, sha: { from: ANNEN } } };
     const etter = { after: ny, ref: refer[0], activity_type: "push", timestamp: new Date(siste + 60_000).toISOString().replace(".000Z", "Z") };
     const k = dom({ hendelse: hendelse("synchronize", undefined, ny, gren), hodeNa: ny, aktivitet: [...fx.aktivitet, etter], tidslinje: fx.tidslinje });
     sjekk("T3", k.gronn === true, `${f}: kontrollen med en push etter byttet skulle være grønn, fikk ${JSON.stringify(k)}`);
+    domt.push(f);
   }
-  tall.T3 = `${filer.length} målte tidslinjer røde, kontrollene grønne`;
+  sjekk("T3", JSON.stringify(domt) === JSON.stringify(Object.keys(FIKSTURER)), `dømt er ${domt.join(", ")}`);
+  tall.T3 = `${domt.length} målte tidslinjer røde, kontrollene grønne`;
 }
 
 // ── T4: hele vakten med en falsk fetch ─────────────────────────────────────────
@@ -862,7 +865,7 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
       `import { kjor } from "${lib}";`,
       `const { kode, dom, linjer } = await ${kall};`,
       "for (const l of linjer) console.log(l);",
-      "process.exitCode = kode === 0 ? 0 : 1;",
+      "if (kode !== 0) process.exitCode = 1;",
       `if (kode === 0) bevist("${navn}", [dom], 1);`,
     ];
     sjekk("T6-inngang", JSON.stringify(inngang) === JSON.stringify(INNGANG), `${fil} uten kommentarer er ${JSON.stringify(inngang)}`);
@@ -874,6 +877,8 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
   const KODER = {
     null0: `kode: 0, ${NAVN}`, en: `kode: 1, ${NAVN}`, to: `kode: 2, ${NAVN}`, udefinert: `kode: undefined, ${NAVN}`, null: `kode: null, ${NAVN}`, tekst: `kode: "0", ${NAVN}`,
     kast: "kode: (() => { throw new Error('vaktpost'); })()", "uten navn": "kode: 0", "tomt navn": 'kode: 0, dom: ""', "navnet er et tall": "kode: 0, dom: 1",
+    // Biblioteket har meldt en feil i exit-koden og gir så et grønt utfall: inngangen nullstiller den ikke (Codex r2 F5, 26.12).
+    satt: `kode: (process.exitCode = 1, 0), ${NAVN}`,
   };
   const rot = mkdtempSync(join(tmpdir(), "basevakt-t6-"));
   let inngangskjoringer = 0;
@@ -894,15 +899,16 @@ tall.T4 = `${TILFELLER.length + 4} tilfeller, ${kallTotalt} kall`;
         ut = (e.stdout + e.stderr).replaceAll("\r\n", "\n"); // Node skriver CRLF på Windows
       }
       // Linjene skrives før dommen, og en rød som kaster, sier hvorfor.
-      const grunn = navn === "kast" ? "Error: vaktpost\n" : navn.includes("navn") ? `Error: proof ${bevis}: what is judged green is not a list of names\n` : "linjen\n";
-      sjekk("T6-grunn", ut.includes(grunn), `${inngangen} med ${kode} skrev ikke ${JSON.stringify(grunn)}: ${ut}`);
+      // En kode som bare er rød, skriver linja og ingenting mer: et unntak etter den er noe annet enn dommen.
+      const grunn = navn === "kast" ? "Error: vaktpost\n" : navn === "satt" ? `Error: proof ${bevis}: the exit code is already 1\n` : navn.includes("navn") ? `Error: proof ${bevis}: what is judged green is not a list of names\n` : null;
+      sjekk("T6-grunn", grunn === null ? ut.replaceAll("\r\n", "\n") === "linjen\n" : ut.includes(grunn), `${inngangen} med ${kode} skrev ikke ${JSON.stringify(grunn ?? "linjen\n")}: ${ut}`);
       const skrevet = readFileSync(bevisfil, "utf8");
       sjekk("T6-bevis", skrevet === (navn === "null0" ? `${bevis}_gronn=true\n` : ""), `${inngangen} med ${kode} skrev ${JSON.stringify(skrevet)}`);
       sjekk("T6-kode", exit === (navn === "null0" ? 0 : 1), `${inngangen} med ${kode}: exit ${exit}`);
     }
   }
   rmSync(rot, { recursive: true }); // bare mappa denne testen laget med mkdtemp, uten koblinger
-  sjekk("T6-kode", inngangskjoringer === 20, `${inngangskjoringer} kjøringer, ventet 20`);
+  sjekk("T6-kode", inngangskjoringer === 22, `${inngangskjoringer} kjøringer, ventet 22`);
   // Registreringen (Codex r1, rad 14): CI-steget er `npm test`, og `npm test` kjører alle testene.
   const pakke = JSON.parse(readFileSync(join(HER, "..", "package.json"), "utf8"));
   sjekk("T6-selftest", pakke.scripts?.test === "node test/run.mjs && node test/basevakt.mjs && node test/db-advisor.mjs && node test/bevis.mjs", `scripts.test er ${JSON.stringify(pakke.scripts?.test)}`);

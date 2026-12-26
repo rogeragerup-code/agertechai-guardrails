@@ -8,5 +8,5 @@ import { kjor } from "./basevakt-lib.mjs";
 
 const { kode, dom, linjer } = await kjor();
 for (const l of linjer) console.log(l);
-process.exitCode = kode === 0 ? 0 : 1;
+if (kode !== 0) process.exitCode = 1;
 if (kode === 0) bevist("basevakt", [dom], 1);

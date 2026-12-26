@@ -10,5 +10,5 @@ import { kjor } from "./db-advisor-lib.mjs";
 
 const { kode, dom, linjer } = await kjor({ rot: process.argv[2] || "." });
 for (const l of linjer) console.log(l);
-process.exitCode = kode === 0 ? 0 : 1;
+if (kode !== 0) process.exitCode = 1;
 if (kode === 0) bevist("advisor", [dom], 1);

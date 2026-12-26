@@ -6,7 +6,7 @@
  * runneren kjører dem, med et verktøy som bare gjør det cella sier. B3 er de ekte stegene med de ekte skriptene, uendret og med exit 0
  * som første handling, og hvert løp over filer i guardrails.mjs uten én fil. B4 er at et barn ikke skriver i forelderens fil. B5 er steget
  * som krever at skriptene er fra samme commit som workflowen. B2, B3 og B5 trenger bash og kjøres ikke på Windows. Hver rød celle krever
- * teksten som sier hvorfor, så en celle som er rød av noe annet, faller.
+ * teksten som sier hvorfor, eller (exit 3 etter beviset) koden og det som ble skrevet, så en celle som er rød av noe annet, faller.
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -115,7 +115,7 @@ if (!WINDOWS) {
     const alle = medStub(tekst, skriv(bevis));
     celle(`B2 ${navn}: KONTROLL, med beviset`, alle.kode === 0 && alle.ut === "", `exit ${alle.kode}: ${alle.ut}`);
     const rod = medStub(tekst, `${skriv(bevis)}\nexit 3`);
-    celle(`B2 ${navn}: beviset og så exit 3`, rod.kode === 3, `exit ${rod.kode}: ${rod.ut}`);
+    celle(`B2 ${navn}: beviset og så exit 3`, rod.kode === 3 && rod.ut === "" && rod.fil === bevis.map((n) => `${n}_gronn=true\n`).join(""), `exit ${rod.kode}, fila ${JSON.stringify(rod.fil)}: ${rod.ut}`);
     const andre = medStub(tekst, skriv(bevis.map((n) => `x_${n}`)));
     celle(`B2 ${navn}: beviset til noe annet`, andre.kode === 1 && andre.ut.startsWith("::error::This check is not proven to have run: "), `exit ${andre.kode}: ${andre.ut}`);
     if (bevis.length > 1) {

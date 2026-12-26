@@ -17,7 +17,7 @@
  * is a place a human took responsibility.
  */
 
-import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { dirname, join, relative, extname } from "node:path";
 import { bevist } from "./bevis.mjs";
 
@@ -51,13 +51,19 @@ const notShipped = (path) => [...NOT_SHIPPED.keys()].find((d) => path === d || p
 /** Dependencies at any depth, the list, and tool folders at the root (.git, .next, .guardrails). `src/app/.well-known/` is a route. */
 const skipDir = (name, path) => name === "node_modules" || notShipped(path) !== undefined || (path === name && name.startsWith("."));
 
+/**
+ * Links where code is read, to a folder or to a file. Each is a finding and none is followed. Node resolves an import from where the
+ * file really is, so code behind a link was judged by another path than the one it runs from, and a dead link or a loop threw.
+ */
+const links = new Set();
 /** Recursively collect files under `dir` whose extension is in `exts`. */
 function walk(dir, exts, acc = []) {
   if (!existsSync(dir)) return acc;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
-    // A linked folder is code too. A dead link, or a link to a parent, throws: red.
-    if (entry.isDirectory() || (entry.isSymbolicLink() && statSync(full).isDirectory())) {
+    if (entry.isSymbolicLink()) {
+      if (!skipDir(entry.name, fromRoot(full))) links.add(full);
+    } else if (entry.isDirectory()) {
       if (!skipDir(entry.name, fromRoot(full))) walk(full, exts, acc);
     } else if (exts.has(extname(entry.name))) {
       acc.push(full);
@@ -86,7 +92,7 @@ function suppressed(lines, idx, ruleId) {
 // ---------------------------------------------------------------------------
 // Code rules — every code file that can reach production (NOT_SHIPPED above).
 // ---------------------------------------------------------------------------
-const codeFiles = walk(ROOT, CODE_EXT);
+const codeFiles = Object.freeze(walk(ROOT, CODE_EXT)); // the proof counts it, so nothing may be taken out of it later
 
 // Leading wildcard, bare (`'*'`) or embedded-resource form (`'*, relation(*)'`).
 const SELECT_STAR = /\.select\(\s*(['"`])\s*\*\s*(?:,|\1)/;
@@ -107,6 +113,11 @@ const STRONG_REDIRECT = /\/\^\\\/\(\?!\\\/\)\[\^\\\\\]\*\$\//; // /^\/(?!\/)[^\\
  * one that is open further left (an apostrophe in a comment) hides nothing.
  */
 const POINTS = /(?=(['"`])((?:\.{1,2}\/|@\/)(?:(?!\1)[^\\]|\\.)*)\1)/g;
+/**
+ * What a string points through: every part of it from the start to a `/`, a `?`, a `#` or the end. A path into a folder on the list is
+ * a finding wherever the string ends, so `../` in a query after it (`./scripts/a.mjs?base=../..`) hides nothing.
+ */
+const through = (to) => [...to.matchAll(/[/?#]|$/g)].map((m) => to.slice(0, m.index));
 const CONSOLE_CALL = /console\.(?:log|error|warn|info|debug|trace)\s*\(/;
 const SECRET_IDENT =
   /process\.env\.[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CRED)[A-Z0-9_]*|\b(?:service[_-]?role[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)\b/i;
@@ -164,7 +175,9 @@ for (const file of codeFiles) {
 
     // The exception for NOT_SHIPPED holds only while shipped code doesn't point there. Judged on the string, whatever is done with it:
     // a list of import forms missed import() over two lines, a comment before the string, require.resolve and new URL (2026-12-26).
-    const targets = [...line.matchAll(POINTS)].flatMap(([, , to]) => (to.startsWith("@/") ? [join(ROOT, to.slice(2)), join(ROOT, "src", to.slice(2))] : [join(dirname(file), to)]));
+    const targets = [...line.matchAll(POINTS)].flatMap(([, , to]) =>
+      to.startsWith("@/") ? through(to.slice(2)).flatMap((p) => [join(ROOT, p), join(ROOT, "src", p)]) : through(to).map((p) => join(dirname(file), p)),
+    );
     const folder = targets.map((t) => notShipped(fromRoot(t))).find((d) => d !== undefined);
     if (folder !== undefined && !suppressed(lines, i, "unscanned-import")) {
       flag("unscanned-import", file, n, `points to ${folder}/, which is not scanned (${NOT_SHIPPED.get(folder)}) — code that ships must sit where it is checked. Move it out of ${folder}/, or mark the line if this file doesn't ship.`);
@@ -178,7 +191,7 @@ for (const file of codeFiles) {
 // migrations (a table may be created in one file and RLS-enabled in another).
 // ---------------------------------------------------------------------------
 const migDir = join(ROOT, "supabase", "migrations");
-const migrations = walk(migDir, new Set([".sql"])).sort((a, b) => a.localeCompare(b));
+const migrations = Object.freeze(walk(migDir, new Set([".sql"])).sort((a, b) => a.localeCompare(b)));
 if (existsSync(migDir)) {
   const created = new Map(); // bareName -> { file, line }
   const rlsEnabled = new Set(); // bareName
@@ -293,7 +306,7 @@ if (existsSync(migDir)) {
     const date = (base.match(/^(\d{8})/) || [])[1];
     if (!date) {
       undated.push(relative(ROOT, file));
-      judged.push(`grant:${fromRoot(file)}`); // the one file this loop leaves early, and the warning below names it
+      judged.push(`grant:${fromRoot(file)}`); // the one file this loop leaves early, and the warning below counts it
       return;
     }
     const raw = readFileSync(file, "utf8");
@@ -583,45 +596,53 @@ if (existsSync(pkgPath)) {
 // there. Zero repos break on adoption.
 //
 // TWO IMPLEMENTATION DETAILS THAT ARE NOT OPTIONAL, both learned the hard way:
-//   1. Comments are stripped first. A raw substring search is satisfied by a
-//      comment that merely mentions beforeSend — that exact false-green was
-//      mutation-proved three times in one day in the calling repo.
-//   2. The match is scoped to the init call by paren depth, not to the file.
-//      "beforeSend appears somewhere in this file" is a different claim from
-//      "this init call passes it", and only the second one is the property.
+//   1. Comments and strings are taken out first (NOT_CODE). A raw substring search is
+//      satisfied by a comment that merely mentions beforeSend — that exact false-green was
+//      mutation-proved three times in one day in the calling repo. A parenthesis in a
+//      string would also move the end of the call.
+//   2. The match is scoped to the init call, from its own parenthesis to the one that
+//      closes it, not to the lines it sits on. "beforeSend appears somewhere in this file"
+//      is a different claim from "this init call passes it", and only the second one is
+//      the property. `beforeSendTransaction` is another key. A call that is never closed is red.
 // ---------------------------------------------------------------------------
+/** Strings, comments, and an escaped character outside them (a regex: `/^https?:\/\//`, `/\(/`). */
+const NOT_CODE = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[^])*`|\/\*[^]*?\*\/|\/\/.*|\\./g;
 for (const file of codeFiles) {
   const raw = readFileSync(file, "utf8");
   if (raw.includes("Sentry.init(") && !/guardrails-allow:\s*sentry-scrub-disconnected\b/.test(raw)) {
     const lines = [];
     let inBlockComment = false;
+    // A line that is only a comment is kept as an empty one, so a finding has the line number in the file.
     for (const line of raw.split("\n")) {
       const t = line.trim();
       if (inBlockComment) {
         if (t.includes("*/")) inBlockComment = false;
+        lines.push("");
         continue;
       }
       if (t.startsWith("/*")) {
         if (!t.includes("*/")) inBlockComment = true;
+        lines.push("");
         continue;
       }
-      if (t.startsWith("//") || t.startsWith("*")) continue;
+      if (t.startsWith("//") || t.startsWith("*")) {
+        lines.push("");
+        continue;
+      }
       lines.push(line);
     }
 
     for (let i = 0; i < lines.length; i++) {
       if (!lines[i].includes("Sentry.init(")) continue;
+      const rest = lines.slice(i).join("\n");
+      const code = rest.slice(rest.indexOf("Sentry.init(")).replace(NOT_CODE, " ");
       let depth = 0;
-      const call = [];
-      for (let j = i; j < lines.length; j++) {
-        for (const ch of lines[j]) {
-          if (ch === "(") depth++;
-          else if (ch === ")") depth--;
-        }
-        call.push(lines[j]);
-        if (depth === 0 && call.length > 1) break;
+      let end = -1;
+      for (let j = 0; j < code.length && end === -1; j++) {
+        if (code[j] === "(") depth++;
+        else if (code[j] === ")" && --depth === 0) end = j;
       }
-      if (!call.some((l) => l.includes("beforeSend"))) {
+      if (end === -1 || !/\bbeforeSend\b/.test(code.slice(0, end))) {
         flag(
           "sentry-scrub-disconnected",
           file,
@@ -758,6 +779,7 @@ if (existsSync(testsDir) && existsSync(suiteRunner)) {
 // File names come from the PR. GitHub's runner reads `::` first on a line and the older `##[` anywhere on it as a command
 // (actions/runner, src/Runner.Common/ActionCommand.cs), so a name stays on its line and never carries `##[`.
 // Nothing to judge is not a pass: the code sits somewhere this script does not look, or the checkout is empty.
+for (const link of links) flag("linked-path", link, 1, "a link where code is read. It is not followed, so what it points to is not checked. Put the code here, or take the link away.");
 if (codeFiles.length === 0) findings.push({ ruleId: "no-code-files", file: ".", line: 1, message: "no code file found where the code rules read, so they checked nothing." });
 const oneLine = (s) => s.replace(/[\r\n]+/g, " ").replace(/##\[/g, "# #[");
 const repoName = relative(join(ROOT, ".."), ROOT) || ROOT;
