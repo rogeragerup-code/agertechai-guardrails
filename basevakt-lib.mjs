@@ -248,7 +248,8 @@ function rod(grunn, fast) {
 /** Hele vakten. env, les og hent kan byttes i testene; standard er prosessen, fila og fetch. */
 export async function kjor({ env = process.env, les = (sti) => readFileSync(sti, "utf8"), hent = globalThis.fetch } = {}) {
   const navn = env.GITHUB_EVENT_NAME;
-  if (navn === "push") return { kode: 0, linjer: ["basevakt: hendelsen er push, ikke pull_request; ingenting å dømme."] };
+  // `dom` er navnet på det grønne utfallet, og inngangen beviser det: `kode: 0` uten navn er rødt (bevis.mjs).
+  if (navn === "push") return { kode: 0, dom: "push", linjer: ["basevakt: hendelsen er push, ikke pull_request; ingenting å dømme."] };
   try {
     // F2 (Fable r5, E44): `pull_request` dømmes, `push` er grønn over, alt annet er rødt, også et manglende navn.
     const vist = /^[a-z_]{1,40}$/.test(navn ?? "") ? navn : "ukjent";
@@ -274,7 +275,7 @@ export async function kjor({ env = process.env, les = (sti) => readFileSync(sti,
     const tidslinje = await hentTidslinje(repo, pr.number, pull.baseId, token, hent);
     const d = dom({ hendelse, hodeNa: pull.sha, aktivitet, tidslinje });
     if (!d.gronn) return rod(d.grunn, d.fast);
-    return { kode: 0, linjer: [`basevakt: grønn: ${d.grunn}.`] };
+    return { kode: 0, dom: "dømt", linjer: [`basevakt: grønn: ${d.grunn}.`] };
   } catch (e) {
     if (e instanceof Feil) return rod(e.message, false);
     throw e; // et unntak som ikke er Feil, kastes videre med samme identitet
